@@ -1,0 +1,322 @@
+--[[
+	Widgets.luau — pegatinas: tarjetas chiquitas que se clavan en cualquier
+	lado de la pantalla y viven por fuera del panel.
+
+	Tarjeta: etiqueta en versalita (ash) arriba, valor grande (bone) abajo,
+	barra de acento a la izquierda. Arrastrables con el mismo patrón del dock
+	(tap vs drag).
+
+	Reglas de vida:
+	- nada corre si la pegatina no está visible: los loops nacen con setVisible(true)
+	  y mueren con setVisible(false) o con el shutdown;
+	- las de estado (Módulos activos) no tienen loop: se actualizan por evento;
+	- ninguna toca el juego más que para LEER (posición usa el character).
+]]
+
+local Renderer = plv_import("src/ui/Renderer.luau")
+local Styles = plv_import("src/ui/Styles.luau")
+
+local RunService = game:GetService("RunService")
+
+local c3 = Renderer.c3
+local mk = function(class, props)
+	local inst = Instance.new(class)
+	for k, v in pairs(props) do
+		inst[k] = v
+	end
+	return inst
+end
+
+local DIAS = {Mon = "lun", Tue = "mar", Wed = "mié", Thu = "jue", Fri = "vie", Sat = "sáb", Sun = "dom"}
+local MESES = {Jan = "ene", Feb = "feb", Mar = "mar", Apr = "abr", May = "may", Jun = "jun", Jul = "jul", Aug = "ago", Sep = "sep", Oct = "oct", Nov = "nov", Dec = "dic"}
+
+local Widgets = {}
+Widgets.__index = Widgets
+
+------------------------------------------------ fabricante genérico
+
+--- Esqueleto compartido: tarjeta + etiqueta + valor + drag + ciclo de vida.
+--- build(gui, path) recibe defs con refread(): (texto del valor) y
+--- opcionalmente interval (segundos) o mode="frames" (fps).
+local function sticker(gui, path, def)
+	local C = Styles.colors
+	local M = Styles.metrics
+
+	local H = def.height or M.stickerHeight
+	local frame = Renderer.tag(mk("Frame", {
+		Name = "Sticker_" .. def.id,
+		BackgroundColor3 = c3(C.panel),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(def.width or M.stickerWidth, H),
+		Position = UDim2.new(0, (def.x or 70), 0, (def.y or 16)),
+		Visible = false,
+	}), "widget/" .. def.id)
+	Renderer.corner(frame, 10)
+	Renderer.edge(frame)
+	frame.Parent = gui
+
+	-- barra de acento
+	local bar = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.accent),
+		BorderSizePixel = 0,
+		Size = UDim2.new(0, 3, 1, -16),
+		Position = UDim2.new(0, 0, 0, 8),
+	}), "widget/" .. def.id .. "/barra")
+	Renderer.corner(bar, 2)
+	bar.Parent = frame
+
+	Renderer.label(frame, "widget/" .. def.id .. "/etiqueta", (def.title):upper(), {
+		color = C.ash,
+		size = 9,
+		bold = true,
+		size2d = UDim2.new(1, -20, 0, 12),
+		pos = UDim2.new(0, 12, 0, 7),
+		truncate = true,
+	})
+	local valueY = 19
+	local valor = Renderer.label(frame, "widget/" .. def.id .. "/valor", "—", {
+		bold = true,
+		size = def.valueSize or 15,
+		size2d = UDim2.new(1, -20, 0, def.sub and 18 or 22),
+		pos = UDim2.new(0, 12, 0, valueY),
+		truncate = true,
+	})
+
+	-- segunda línea opcional (ej. reloj: día y fecha)
+	local sub = nil
+	if def.sub then
+		sub = Renderer.label(frame, "widget/" .. def.id .. "/sub", "", {
+			color = C.ash,
+			size = 10,
+			size2d = UDim2.new(1, -20, 0, 12),
+			pos = UDim2.new(0, 12, 0, H - 18),
+			truncate = true,
+		})
+	end
+
+	Renderer.draggable(frame, frame)
+
+	local st = {dead = false, conn = nil, thread = nil}
+
+	local function refreshNow()
+		local ok, txt = pcall(def.read)
+		valor.Text = ok and tostring(txt) or "—"
+		if sub and def.sub then
+			local ok2, txt2 = pcall(def.sub)
+			sub.Text = ok2 and tostring(txt2) or ""
+		end
+	end
+
+	local function stopLoop()
+		if st.conn then
+			st.conn:Disconnect()
+			st.conn = nil
+		end
+	end
+
+	function apiSetVisible(v)
+		if frame.Visible == v then
+			return
+		end
+		frame.Visible = v
+		if v then
+			refreshNow()
+			if def.interval and not st.thread then
+				st.thread = task.spawn(function()
+					while frame.Visible and not st.dead do
+						task.wait(def.interval)
+						if frame.Visible and not st.dead then
+							refreshNow()
+						end
+					end
+					st.thread = nil
+				end)
+			elseif def.mode == "frames" and not st.conn then
+				local frames, acc = 0, 0
+				st.conn = RunService.Heartbeat:Connect(function(dt)
+					frames = frames + 1
+					acc = acc + dt
+					if acc >= 0.5 then
+						valor.Text = tostring(math.floor(frames / acc + 0.5))
+						frames, acc = 0, 0
+					end
+				end)
+			end
+		else
+			stopLoop() -- el thread sale solo al próximo wait
+		end
+	end
+
+	local api = {
+		instance = frame,
+		setVisible = apiSetVisible,
+		isVisible = function()
+			return frame.Visible
+		end,
+		toggle = function()
+			apiSetVisible(not frame.Visible)
+		end,
+		refresh = refreshNow, -- para pegatinas por evento, sin loop
+		destroy = function()
+			st.dead = true
+			stopLoop()
+			frame:Destroy()
+		end,
+	}
+	return api
+end
+
+------------------------------------------------ registro
+
+--- read() devuelve el texto del valor. interval: segundos entre refrescos.
+--- mode "event": la refresca el exterior con api.refresh().
+local REGISTRY = {
+	{
+		id = "reloj",
+		title = "Reloj",
+		description = "La hora, el día y am/pm.",
+		interval = 1,
+		x = 70, y = 16,
+		height = 62,
+		valueSize = 19,
+		width = 116,
+		read = function()
+			return os.date("%H:%M")
+		end,
+		sub = function()
+			local raw = os.date("%a %d %b %p")
+			local d, day, mon, p = raw:match("(%a+) (%d+) (%a+) (%a+)")
+			return ("%s %d %s · %s"):format(DIAS[d] or d, tonumber(day) or 0, MESES[mon] or mon, (p or ""):lower())
+		end,
+	},
+	{
+		id = "fecha",
+		title = "Fecha",
+		description = "Día y mes en corto.",
+		interval = 30,
+		x = 200, y = 16,
+		read = function()
+			-- os.date sale en inglés; lo pasamos a español corto
+			local d, day, mon = os.date("%a %d %b"):match("(%a+) (%d+) (%a+)")
+			return ("%s %d %s"):format(DIAS[d] or d, tonumber(day) or 0, MESES[mon] or mon)
+		end,
+	},
+	{
+		id = "fps",
+		title = "FPS",
+		description = "Cuadros por segundo, mientras la pegatina está visible.",
+		mode = "frames",
+		width = 92,
+		x = 330, y = 16,
+		read = function()
+			return "—"
+		end,
+	},
+	{
+		id = "posicion",
+		title = "Posición",
+		description = "Coordenadas del personaje.",
+		interval = 0.25,
+		width = 170,
+		x = 430, y = 16,
+		read = function()
+			local players = game:GetService("Players")
+			local p = players.LocalPlayer
+			local rootPart = p and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+			if not rootPart then
+				return "—"
+			end
+			local pos = rootPart.Position
+			return string.format("%d, %d, %d", pos.X, pos.Y, pos.Z)
+		end,
+	},
+	{
+		id = "activos",
+		title = "Módulos activos",
+		description = "Cuántos módulos están prendidos.",
+		mode = "event",
+		width = 92,
+		x = 608, y = 16,
+		read = function() end, -- la setea bindHost
+	},
+}
+
+------------------------------------------------ contenedor
+
+function Widgets.new(gui)
+	local self = setmetatable({}, Widgets)
+	self.gui = gui
+	self.live = {}
+	self.defs = REGISTRY
+	return self
+end
+
+function Widgets.list(self)
+	return self.defs
+end
+
+function Widgets.getApi(self, id)
+	local api = self.live[id]
+	if not api then
+		local def
+		for _, d in ipairs(self.defs) do
+			if d.id == id then
+				def = d
+				break
+			end
+		end
+		if not def then
+			return nil
+		end
+		local built = def.build and def.build or sticker
+		api = built(self.gui, "widget/" .. id, def)
+		self.live[id] = api
+	end
+	return api
+end
+
+function Widgets.isVisible(self, id)
+	local api = self.live[id]
+	return api ~= nil and api.isVisible()
+end
+
+function Widgets.toggle(self, id)
+	self:getApi(id).toggle()
+end
+
+--- Conecta la pegatina "activos" con el host: por evento, sin loop.
+function Widgets.bindHost(self, host)
+	local api = self:getApi("activos")
+	if not api then
+		return
+	end
+	self._activosLast = host.activeCount()
+	host.onEnabledChange(function()
+		self._activosLast = host.activeCount()
+		local a = self.live["activos"]
+		if a and a.isVisible() then
+			a.refresh()
+		end
+	end)
+	-- que "read" lea el último número conocido
+	local def
+	for _, d in ipairs(self.defs) do
+		if d.id == "activos" then
+			def = d
+		end
+	end
+	if def then
+		def.read = function()
+			return tostring(self._activosLast or 0)
+		end
+	end
+end
+
+function Widgets.cleanup(self)
+	for _, api in pairs(self.live) do
+		pcall(api.destroy)
+	end
+	self.live = {}
+end
+
+return Widgets

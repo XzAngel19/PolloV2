@@ -1,0 +1,193 @@
+--[[
+	CategoryWindow.luau — la ventana flotante genérica.
+
+	La ÚNICA clase de ventana: categorías (Combat, Mundo…), pegatinas y la
+	búsqueda. Las opciones de un módulo NO son una ventana — se despliegan
+	en línea bajo su fila.
+
+	Compacta y densa: header arrastrable con título + ×, contenido con
+	scroll y alto justo con techo. populate(content, scope) llena las filas;
+	repopulate() las reconstruye (lo usa la búsqueda en vivo).
+
+	El contenido mantiene las rutas de identidad: panel/<cat>/<mod>/... —
+	la pieza es la misma aunque viva afuera del riel.
+]]
+
+local Renderer = plv_import("src/ui/Renderer.luau")
+local Styles = plv_import("src/ui/Styles.luau")
+
+local TweenService = game:GetService("TweenService")
+
+local c3 = Renderer.c3
+local mk = function(class, props)
+	local inst = Instance.new(class)
+	for k, v in pairs(props) do
+		inst[k] = v
+	end
+	return inst
+end
+
+local CategoryWindow = {}
+CategoryWindow.__index = CategoryWindow
+
+--- opts: {id, label, width?, populate(content, scope), onClose(win)}
+function CategoryWindow.new(gui, opts)
+	local self = setmetatable({}, CategoryWindow)
+	local M = Styles.metrics
+	local C = Styles.colors
+	self.opts = opts
+	self.id = opts.id
+	self.scope = "win:" .. opts.id
+	self.width = opts.width or M.windowWidth
+
+	local chrome = "window/" .. opts.id
+
+	local win = Renderer.tag(mk("Frame", {
+		Name = "Window_" .. opts.id,
+		BackgroundColor3 = c3(C.panel),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(self.width, M.windowHeaderHeight),
+		ClipsDescendants = true,
+	}), chrome)
+	Renderer.corner(win)
+	Renderer.edge(win)
+	win.Parent = gui
+	self.instance = win
+
+	-- header: título + ×; arrastrable
+	local header = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, M.windowHeaderHeight),
+	}), chrome .. "/header")
+	header.Parent = win
+	local hc = Instance.new("UICorner")
+	hc.CornerRadius = UDim.new(0, M.radius)
+	hc.Parent = header
+	local cap = mk("Frame", {
+		BackgroundColor3 = c3(C.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, M.radius),
+		Position = UDim2.new(0, 0, 1, -M.radius),
+	})
+	cap.Parent = header
+
+	Renderer.label(header, chrome .. "/title", opts.label, {
+		bold = true,
+		size = Styles.text.dim,
+		size2d = UDim2.new(1, -48, 1, 0),
+		pos = UDim2.new(0, 10, 0, 0),
+		truncate = true,
+	})
+
+	local closeBtn = Renderer.tag(mk("TextButton", {
+		BackgroundTransparency = 1,
+		Text = "×",
+		Font = Enum.Font[Styles.text.font],
+		TextSize = Styles.text.title,
+		TextColor3 = c3(C.ash),
+		Size = UDim2.new(0, M.windowHeaderHeight, 1, 0),
+		Position = UDim2.new(1, -M.windowHeaderHeight, 0, 0),
+	}), chrome .. "/close")
+	closeBtn.Parent = header
+	closeBtn.MouseEnter:Connect(function()
+		closeBtn.TextColor3 = c3(C.danger)
+	end)
+	closeBtn.MouseLeave:Connect(function()
+		closeBtn.TextColor3 = c3(C.ash)
+	end)
+	closeBtn.Activated:Connect(function()
+		self:close()
+	end)
+
+	-- contenido: filas densas; alto justo con techo
+	local content = Renderer.tag(mk("ScrollingFrame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.new(0, 0, 0, M.windowHeaderHeight + 4),
+		Size = UDim2.new(1, 0, 0, 120),
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = c3(C.line),
+	}), chrome .. "/content")
+	local layout = Instance.new("UIListLayout")
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Padding = UDim.new(0, 3)
+	layout.Parent = content
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 8)
+	pad.PaddingRight = UDim.new(0, 8)
+	pad.PaddingTop = UDim.new(0, 2)
+	pad.Parent = content
+	content.Parent = win
+	self.content = content
+	self.layout = layout
+
+	local function fit()
+		local used = self.layout.AbsoluteContentSize.Y
+		local h = math.clamp(used + 10, 60, Styles.metrics.windowMaxHeight)
+		self.content.Size = UDim2.new(1, 0, 0, h)
+		self.fullHeight = Styles.metrics.windowHeaderHeight + 6 + h
+		if self.instance.Visible and not self._animating then
+			self.instance.Size = UDim2.fromOffset(self.width, self.fullHeight)
+		end
+	end
+	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(fit)
+	task.defer(fit)
+	self._fit = fit
+
+	Renderer.draggable(header, win)
+
+	if opts.populate then
+		opts.populate(content, self.scope)
+	end
+	return self
+end
+
+--- Reconstruye las filas (búsqueda en vivo). No toca el header.
+function CategoryWindow:repopulate()
+	for _, ch in ipairs(self.content:GetChildren()) do
+		if ch:IsA("GuiObject") then
+			ch:Destroy()
+		end
+	end
+	if self.opts.populate then
+		self.opts.populate(self.content, self.scope)
+	end
+	self._fit()
+end
+
+function CategoryWindow:unroll()
+	local M = Styles.metrics
+	self._animating = true
+	local target = self.fullHeight or 120
+	local t = TweenService:Create(self.instance, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = UDim2.fromOffset(self.width, target),
+	})
+	t.Completed:Connect(function(state)
+		if state == Enum.PlaybackState.Completed then
+			self._animating = false
+		end
+	end)
+	t:Play()
+end
+
+function CategoryWindow:focus()
+	self._zbase = (self._zbase or 20) + 1
+	self.instance.ZIndex = self._zbase
+	local stroke = self.instance:FindFirstChildOfClass("UIStroke")
+	if stroke then
+		stroke.Color = c3(Styles.colors.accent)
+		TweenService:Create(stroke, TweenInfo.new(0.3), {Color = c3(Styles.colors.line)}):Play()
+	end
+end
+
+function CategoryWindow:close()
+	if self.opts.onClose then
+		self.opts.onClose(self)
+	end
+	self.instance:Destroy()
+end
+
+return CategoryWindow

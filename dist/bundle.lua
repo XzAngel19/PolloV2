@@ -1,0 +1,3737 @@
+-- ============================================================================
+-- PolloV2 · bundle de un solo archivo (generado por tools/bundle.py)
+-- NO EDITAR A MANO — se regenera en cada commit.
+--
+-- Pegar entero en el executor. RightShift/logo abre el menú, Ctrl+K busca.
+-- ============================================================================
+
+local __src = {}
+__src["src/Main.luau"] = [=[
+--[[
+	Main.luau — ensambla el menú.
+
+	Flujo: cargar módulos → validar specs (el renderer rechaza lo inválido,
+	acá se avisa con la ruta exacta del problema) → construir UI → devolver
+	un handle con shutdown().
+
+	Re-ejecutar el loader llama shutdown() del handle anterior: dos menús
+	a la vez no existe, ni siquiera por accidente.
+]]
+
+local Spec = plv_import("src/core/Spec.luau")
+local Renderer = plv_import("src/ui/Renderer.luau")
+local Panel = plv_import("src/ui/Panel.luau")
+local Dock = plv_import("src/ui/Dock.luau")
+local Widgets = plv_import("src/ui/Widgets.luau")
+local Input = plv_import("src/platform/Input.luau")
+
+local Main = {}
+
+-- Registro: src/modules/index.lua lista las rutas. Agregar un módulo =
+-- crear el archivo en su categoría + una línea en el índice.
+local function loadModules()
+	local modules, errors = {}, {}
+	local okIdx, index = pcall(plv_import, "src/modules/index.lua")
+	if not okIdx then
+		return {}, {"index.lua: " .. tostring(index)}
+	end
+	for _, rel in ipairs(index) do
+		local path = "src/modules/" .. rel .. ".lua"
+		local ok, mod = pcall(plv_import, path)
+		if not ok then
+			table.insert(errors, path .. ": " .. tostring(mod))
+		else
+			local errs = Spec.validateModule(mod)
+			if #errs == 0 then
+				table.insert(modules, mod)
+			else
+				for _, e in ipairs(errs) do
+					table.insert(errors, e)
+				end
+			end
+		end
+	end
+	return modules, errors
+end
+
+local function parentGui(gui)
+	local ok = pcall(function()
+		gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+	end)
+	if not ok then
+		gui.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+	end
+end
+
+function Main.start()
+	local RunService = game:GetService("RunService")
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "PolloV2"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	parentGui(gui)
+
+	local modules, errors = loadModules()
+	for _, e in ipairs(errors) do
+		warn("[PolloV2] " .. e)
+	end
+
+	-- estado: lo que el spec declara como default; nada más
+	local state = {}
+	local enabled = {}
+	local byId = {}
+	for _, mod in ipairs(modules) do
+		state[mod.id] = Spec.collectDefaults(mod)
+		enabled[mod.id] = false
+		byId[mod.id] = mod
+	end
+
+	-- Heartbeat solo mientras haya algo habilitado con onTick. Menú
+	-- cerrado sin módulos activos → cero loops.
+	local hbConn = nil
+	local function refreshHeartbeat()
+		local any = false
+		for _, m in ipairs(modules) do
+			if enabled[m.id] and m.onTick then
+				any = true
+				break
+			end
+		end
+		if any and not hbConn then
+			hbConn = RunService.Heartbeat:Connect(function(dt)
+				for _, m in ipairs(modules) do
+					if enabled[m.id] and m.onTick then
+						local ok, err = pcall(m.onTick, dt)
+						if not ok then
+							warn(("[PolloV2] %s.onTick: %s"):format(m.id, tostring(err)))
+						end
+					end
+				end
+			end)
+		elseif not any and hbConn then
+			hbConn:Disconnect()
+			hbConn = nil
+		end
+	end
+
+	-- host: la única puerta entre el renderer y el estado de los módulos
+	local host = {modules = modules}
+	local enabledListeners = {} -- suscriptores globales (panel, pegatinas, …)
+
+	function host.isEnabled(mod)
+		return enabled[mod.id] == true
+	end
+	function host.activeCount()
+		local n = 0
+		for _, on in pairs(enabled) do
+			if on then
+				n = n + 1
+			end
+		end
+		return n
+	end
+	function host.onEnabledChange(fn)
+		table.insert(enabledListeners, fn)
+	end
+	local function fireEnabled(mod)
+		for _, fn in ipairs(enabledListeners) do
+			pcall(fn, mod)
+		end
+	end
+	function host.setEnabled(mod, on)
+		if enabled[mod.id] == on then
+			return
+		end
+		enabled[mod.id] = on
+		local cb = on and mod.onEnable or mod.onDisable
+		if cb then
+			local ok, err = pcall(cb)
+			if not ok then
+				warn(("[PolloV2] %s: %s"):format(mod.id, tostring(err)))
+			end
+		end
+		refreshHeartbeat()
+		fireEnabled(mod)
+	end
+	function host.toggle(mod)
+		host.setEnabled(mod, not enabled[mod.id])
+	end
+	function host.getValue(mod, nodeId)
+		return state[mod.id][nodeId]
+	end
+	function host.setValue(mod, nodeId, v)
+		state[mod.id][nodeId] = v
+		if mod.onChange then
+			-- tercer argumento: si el módulo está activo (para retocar en vivo)
+			local ok, err = pcall(mod.onChange, nodeId, v, enabled[mod.id])
+			if not ok then
+				warn(("[PolloV2] %s.onChange: %s"):format(mod.id, tostring(err)))
+			end
+		end
+	end
+
+	local widgets = Widgets.new(gui)
+	widgets:bindHost(host)
+	local panel = Panel.new(gui, host, widgets)
+	local dock = Dock.new(gui, {
+		onToggle = function()
+			panel:setVisible(not panel:isVisible())
+		end,
+	})
+	local stopInput = Input.start({
+		toggleMenu = function()
+			panel:setVisible(not panel:isVisible())
+		end,
+		focusSearch = function()
+			panel:focusSearch()
+		end,
+	})
+
+	local function shutdown()
+		for id, on in pairs(enabled) do
+			if on and byId[id].onDisable then
+				pcall(byId[id].onDisable)
+			end
+		end
+		if hbConn then
+			hbConn:Disconnect()
+		end
+		-- el mundo vuelve a como estaba, siempre
+		pcall(function()
+			plv_import("src/game/World.luau").restore()
+		end)
+		widgets:cleanup()
+		stopInput()
+		Renderer.cleanup()
+		gui:Destroy()
+	end
+
+	print("[PolloV2] listo — panel grande, ventanas flotantes, pegatinas, mundo (Filtros/Cielo).")
+	print("[PolloV2] RightShift/logo: abrir · Ctrl+K: buscar · fila: activa · ···: ventana · Pegatinas: reloj, fecha, FPS, posición, activos.")
+	if #errors > 0 then
+		warn(("[PolloV2] %d problema(s) de spec rechazados (ver arriba)."):format(#errors))
+	end
+
+	return {shutdown = shutdown, gui = gui, panel = panel, host = host}
+end
+
+return Main
+]=]
+
+__src["src/core/Builders.luau"] = [=[
+--[[
+	Builders.luau — la forma cómoda de declarar un módulo.
+
+	El árbol declarado corre el riesgo de ser verboso (riesgo #1 del doc, y
+	el feedback del paso 1 lo confirmó). Estos helpers producen EXACTAMENTE
+	el mismo spec plano que valida Spec.luau — no hay un segundo formato,
+	no hay magia: son atajos para escribir menos.
+
+	Antes (válido, sigue andando):
+
+		spec = {
+			{id = "reach", kind = "slider", label = "Reach", min = 5, max = 30, default = 12},
+		}
+
+	Ahora:
+
+		local B = plv_import("src/core/Builders.luau")
+		return B.module("killaura", "combat", "Killaura") {
+			B.slider("reach", "Reach", 5, 30, 12),
+			B.toggle("team", "Team check", true),
+		}
+
+	Reglas que se mantienen igual de duras: todo nodo sigue llevando su id
+	explícito (el primer argumento, siempre string) y el id no se cambia
+	nunca. El texto visible ES derivable del id (si no pasás label se
+	embellece el id), porque el override se guarda por id, no por etiqueta.
+
+	Formas admitidas (el label siempre es opcional y va segundo):
+		B.slider(id, [label,] min, max, [default,] [step])
+		B.range(id, [label,] min, max, [lo, hi,] [step])
+		B.toggle(id, [label,] [default])
+		B.dropdown(id, [label,] {opciones}, [default])
+		B.color(id, [label,] [hexDefault])
+		B.bind(id, [label,] [teclaDefault])
+		B.text(id, [label,] [default,] [placeholder])
+		B.button(id, [label,] onPress)
+		B.note(id, texto)
+		B.separator(id)
+		B.group(id, [label]) { hijos }
+		B.module(id, categoria, titulo) { nodos }
+]]
+
+local Builders = {}
+
+-- ids estables, etiquetas cosméticas: "team_check" → "Team check"
+local function prettify(id)
+	return (id:gsub("_", " "):gsub("^%l", string.upper))
+end
+
+local function base(kind, id, label)
+	local node = {id = id, kind = kind}
+	node.label = (type(label) == "string" and label ~= "") and label or prettify(id)
+	return node
+end
+
+-- si el segundo argumento es string, es el label; si no, todo corre un lugar
+local function split(kind, args)
+	local id = args[1]
+	local node = base(kind, id, type(args[2]) == "string" and args[2] or nil)
+	local i = type(args[2]) == "string" and 3 or 2
+	return node, i
+end
+
+function Builders.slider(...)
+	local a = {...}
+	local node, i = split("slider", a)
+	node.min = a[i]
+	node.max = a[i + 1]
+	node.default = a[i + 2]
+	node.step = a[i + 3]
+	return node
+end
+
+function Builders.range(...)
+	local a = {...}
+	local node, i = split("range", a)
+	node.min = a[i]
+	node.max = a[i + 1]
+	if type(a[i + 2]) == "number" then
+		node.default = {a[i + 2], a[i + 3]}
+		node.step = a[i + 4]
+	else
+		node.step = a[i + 2]
+	end
+	return node
+end
+
+function Builders.toggle(...)
+	local a = {...}
+	local node, i = split("toggle", a)
+	node.default = a[i]
+	return node
+end
+
+function Builders.dropdown(...)
+	local a = {...}
+	local node, i = split("dropdown", a)
+	node.options = a[i]
+	node.default = a[i + 1]
+	return node
+end
+
+function Builders.color(...)
+	local a = {...}
+	local node, i = split("color", a)
+	node.default = a[i]
+	return node
+end
+
+function Builders.bind(...)
+	local a = {...}
+	local node, i = split("bind", a)
+	node.default = a[i]
+	return node
+end
+
+function Builders.text(...)
+	local a = {...}
+	local node, i = split("text", a)
+	node.default = a[i]
+	node.placeholder = a[i + 1]
+	return node
+end
+
+function Builders.button(...)
+	local a = {...}
+	local node, i = split("button", a)
+	node.onPress = a[i]
+	return node
+end
+
+function Builders.note(id, text)
+	local node = base("note", id, nil)
+	node.label = nil
+	node.text = text
+	return node
+end
+
+function Builders.separator(id)
+	return base("separator", id, nil)
+end
+
+--- group con azúcar: B.group("general", "General") { B.toggle(...), ... }
+function Builders.group(id, label)
+	return function(children)
+		local node = base("group", id, label or prettify(id))
+		node.children = children
+		return node
+	end
+end
+
+--- module con azúcar: B.module("killaura", "combat", "Killaura") { ... }
+--- Después se le cuelgan los callbacks de siempre:
+---   local m = B.module(...)... end
+---   function m.onEnable() ... end
+---   return m
+function Builders.module(id, category, title)
+	return function(nodes)
+		return {
+			id = id,
+			category = category,
+			title = title or prettify(id),
+			spec = nodes,
+		}
+	end
+end
+
+return Builders
+]=]
+
+__src["src/core/Identity.luau"] = [=[
+--[[
+	Identity.luau — la identidad de un nodo es su ruta.
+
+	panel/combat/killaura/reach/knob
+	panel/combat/killaura/title
+	dock/logo
+
+	Estable, legible y única. No depende del índice en el array ni del texto
+	de la etiqueta: depende del `id` explícito del nodo, que no se cambia
+	nunca.
+
+	Este módulo es Lua puro: no toca Roblox. Lo cubren test/suites/.
+]]
+
+local Identity = {}
+
+--- Construye la ruta hija. build(nil, "panel") == "panel".
+function Identity.build(parent, id)
+	assert(type(id) == "string" and id ~= "", "Identity.build: id requerido")
+	assert(not id:find("/", 1, true), "Identity.build: el id no puede tener '/': " .. id)
+	if parent == nil or parent == "" then
+		return id
+	end
+	return parent .. "/" .. id
+end
+
+--- Ruta del padre, o nil si ya es raíz. parent("panel/combat") == "panel".
+function Identity.parent(path)
+	return path:match("^(.+)/[^/]+$")
+end
+
+--- Último segmento. leaf("panel/combat/killaura") == "killaura".
+function Identity.leaf(path)
+	return path:match("[^/]+$") or path
+end
+
+--- true si path es prefix o cuelga de él. Es lo que permite sobreescribir un
+--- subárbol entero: matches("panel/combat/killaura/reach", "panel/combat")
+--- es true, y la especificidad se define por profundidad, igual que CSS.
+function Identity.matches(path, prefix)
+	if path == prefix then
+		return true
+	end
+	return path:sub(1, #prefix + 1) == prefix .. "/"
+end
+
+--- Cantidad de segmentos. depth("panel/combat/killaura") == 3.
+function Identity.depth(path)
+	local n = 1
+	for _ in path:gmatch("/") do
+		n = n + 1
+	end
+	return n
+end
+
+--- Lista de prefijos de más específico a menos:
+--- {"panel/combat/killaura", "panel/combat", "panel"}.
+--- Es el orden en que Resolve consulta los overrides por ancestro.
+function Identity.lineage(path)
+	local out = {}
+	local p = path
+	while p do
+		table.insert(out, 1, p)
+		p = Identity.parent(p)
+	end
+	return out
+end
+
+return Identity
+]=]
+
+__src["src/core/Spec.luau"] = [=[
+--[[
+	Spec.luau — tipos del árbol declarado + validación.
+
+	Un módulo NO construye UI: la describe. Este módulo es el contrato:
+
+	- Todo nodo lleva un `id` explícito. Sin id, la validación lo rechaza.
+	- El `id` es único dentro de su nivel (la ruta completa siempre es única).
+	- Kinds conocidos; kind desconocido = rechazo.
+
+	Las rutas que emite la validación son exactamente las que el inspector va
+	a mostrar: panel/<categoría>/<módulo>/<nodo>.
+
+	Este módulo es Lua puro: no toca Roblox. Lo cubren test/suites/.
+]]
+
+local Identity = plv_import("src/core/Identity.luau")
+
+local Spec = {}
+
+--- Kinds de nodo del paso 1 (docs/pollov2/arquitectura.md §1).
+Spec.KINDS = {
+	group = true,
+	module = true,
+	row = true,
+	toggle = true,
+	slider = true,
+	range = true,
+	dropdown = true,
+	color = true,
+	bind = true,
+	text = true,
+	button = true,
+	separator = true,
+	note = true,
+}
+
+--- Callbacks que un módulo puede declarar (arquitectura §8).
+local CALLBACKS = {"onEnable", "onDisable", "onTick", "onChange"}
+
+local function fail(errors, msg)
+	errors[#errors + 1] = msg
+end
+
+-- -- validación de nodos -----------------------------------------------------
+
+local function validateNode(node, parentPath, seen, errors)
+	if type(node) ~= "table" then
+		fail(errors, parentPath .. ": nodo que no es una tabla")
+		return
+	end
+
+	-- Regla dura 1: id explícito.
+	if type(node.id) ~= "string" or node.id == "" then
+		fail(errors, (parentPath ~= "" and parentPath or "<raíz>") .. ": nodo sin id explícito (kind=" .. tostring(node.kind) .. ")")
+		return -- sin id no hay ruta: no se puede seguir validando este nodo
+	end
+	if node.id:find("/", 1, true) then
+		fail(errors, parentPath .. ": id con '/' prohibido: " .. node.id)
+		return
+	end
+
+	-- Kind conocido.
+	if type(node.kind) ~= "string" or not Spec.KINDS[node.kind] then
+		fail(errors, parentPath .. "/" .. node.id .. ": kind desconocido: " .. tostring(node.kind))
+	end
+
+	-- Regla dura 2: la ruta completa es única (id único entre hermanos).
+	local path = Identity.build(parentPath ~= "" and parentPath or nil, node.id)
+	if seen[path] then
+		fail(errors, "ruta duplicada: " .. path)
+	end
+	seen[path] = true
+
+	-- Chequeos por kind (errores de autor, no de runtime).
+	if node.kind == "slider" or node.kind == "range" then
+		if type(node.min) ~= "number" or type(node.max) ~= "number" then
+			fail(errors, path .. ": slider/range necesita min y max numéricos")
+		elseif node.min >= node.max then
+			fail(errors, path .. ": min (" .. node.min .. ") tiene que ser menor que max (" .. node.max .. ")")
+		end
+		if node.kind == "slider" and type(node.default) == "number" and type(node.min) == "number" and type(node.max) == "number" then
+			if node.default < node.min or node.default > node.max then
+				fail(errors, path .. ": default fuera de rango")
+			end
+		end
+	end
+
+	if node.kind == "dropdown" then
+		if type(node.options) ~= "table" or #node.options == 0 then
+			fail(errors, path .. ": dropdown sin opciones")
+		else
+			for i, opt in ipairs(node.options) do
+				if type(opt) ~= "string" then
+					fail(errors, path .. ": opción " .. i .. " no es string")
+				end
+			end
+		end
+	end
+
+	-- Hijos declarados.
+	local children = node.children
+	if children ~= nil then
+		if type(children) ~= "table" then
+			fail(errors, path .. ": children no es una tabla")
+		else
+			for _, child in ipairs(children) do
+				validateNode(child, path, seen, errors)
+			end
+		end
+	end
+end
+
+-- -- validación de módulos ---------------------------------------------------
+
+--- Valida UN módulo. Devuelve una lista de errores (vacía = válido).
+--- Las rutas se construyen como panel/<categoría>/<módulo>/..., igual que en
+--- el renderer, para que el error sea la dirección real de la pieza.
+function Spec.validateModule(mod)
+	local errors = {}
+
+	if type(mod) ~= "table" then
+		return {"módulo que no es una tabla"}
+	end
+
+	if type(mod.id) ~= "string" or mod.id == "" then
+		fail(errors, "módulo sin id explícito")
+		return errors
+	end
+	if mod.id:find("/", 1, true) then
+		fail(errors, mod.id .. ": id con '/' prohibido")
+		return errors
+	end
+
+	local category = mod.category or "misc"
+	if type(category) ~= "string" or category == "" then
+		fail(errors, mod.id .. ": category inválida")
+		category = "misc"
+	end
+
+	if type(mod.title) ~= "string" or mod.title == "" then
+		fail(errors, mod.id .. ": falta title (lo que se ve en la lista)")
+	end
+
+	if mod.spec ~= nil and type(mod.spec) ~= "table" then
+		fail(errors, mod.id .. ": spec no es una tabla")
+	end
+
+	for _, cb in ipairs(CALLBACKS) do
+		if mod[cb] ~= nil and type(mod[cb]) ~= "function" then
+			fail(errors, mod.id .. ": " .. cb .. " no es una función")
+		end
+	end
+
+	local base = Identity.build("panel", category)
+	local modulePath = Identity.build(base, mod.id)
+	local seen = {[modulePath] = true}
+
+	if type(mod.spec) == "table" then
+		for _, node in ipairs(mod.spec) do
+			validateNode(node, modulePath, seen, errors)
+		end
+	end
+
+	return errors
+end
+
+--- Valida una lista de módulos, incluido el choque de ids entre módulos
+--- de la misma categoría. Devuelve lista de strings.
+function Spec.validateAll(modules)
+	local errors = {}
+	local seen = {}
+	for _, mod in ipairs(modules) do
+		if type(mod) == "table" and type(mod.id) == "string" then
+			local key = tostring(mod.category or "misc") .. "/" .. mod.id
+			if seen[key] then
+				fail(errors, "módulo duplicado: " .. key)
+			else
+				seen[key] = true
+			end
+			local errs = Spec.validateModule(mod)
+			for _, e in ipairs(errs) do
+				errors[#errors + 1] = mod.id .. ": " .. e
+			end
+		else
+			fail(errors, "entrada de módulo inválida (¿falta id?)")
+		end
+	end
+	return errors
+end
+
+-- -- defaults ------------------------------------------------------------------
+
+--- Estado inicial de un módulo, derivado del spec. Solo valores, nada de UI.
+---   toggle   → false si no dice default
+---   slider   → default o min
+---   range    → {low, high}
+---   dropdown → default o la primera opción
+---   color    → default (hex) o nil (el renderer usa el primer anclaje)
+---   bind     → default (nombre de KeyCode) o nil
+---   text     → default o ""
+function Spec.collectDefaults(mod)
+	local out = {}
+	local function walk(nodes)
+		for _, node in ipairs(nodes or {}) do
+			local k = node.kind
+			if k == "toggle" then
+				out[node.id] = node.default == true
+			elseif k == "slider" then
+				out[node.id] = node.default or node.min or 0
+			elseif k == "range" then
+				local d = node.default
+				if type(d) == "table" and type(d[1]) == "number" and type(d[2]) == "number" then
+					out[node.id] = {d[1], d[2]}
+				else
+					out[node.id] = {node.min or 0, node.max or 100}
+				end
+			elseif k == "dropdown" then
+				out[node.id] = node.default or (node.options and node.options[1]) or nil
+			elseif k == "color" then
+				out[node.id] = node.default
+			elseif k == "bind" then
+				out[node.id] = node.default
+			elseif k == "text" then
+				out[node.id] = node.default or ""
+			end
+			if node.children then
+				walk(node.children)
+			end
+		end
+	end
+	walk(mod.spec)
+	return out
+end
+
+return Spec
+]=]
+
+__src["src/game/Bridge.luau"] = [=[
+--[[
+	Bridge.luau — game support, no forks (no-negociable #3).
+
+	Un juego se adapta en UN SOLO archivo: describe lo que tiene (scan) y cómo
+	se usa (press). Los módulos universales lo consumen sin saber en qué juego
+	están. Nunca un segundo KillAura por juego: se escribe otra fuente.
+
+	Para adaptar Pollo a un juego nuevo:
+
+	  1. Copiá src/game/sources/ejemplo.lua como sources/<juego>.lua
+	  2. Poné su PlaceId (o una función `match()` si el id rota)
+	  3. Completá scan() y press()
+	  4. Listo. Ningún módulo cambia.
+
+		lua
+	-- dentro de un módulo
+	local Bridge = plv_import("src/game/Bridge.luau")
+	local src = Bridge.current()
+	for _, t in ipairs(src.scan()) do
+		-- t = {label = "nombre legible", instance = lo que el juego use}
+	end
+	src.press(t.label, t.instance) → true si el juego aceptó la acción
+		lua
+
+	`press` recibe el target cuando el que llama lo tiene — sin eso no se
+	puede unificar un KillAura, y en ARandomMenu ese detalle costó tres
+	intentos.
+]]
+
+local Bridge = {}
+
+local byPlace = {} -- [placeId: number] = source
+local matchers = {} -- { fn(game) → boolean, source }
+local universal = nil
+
+--- Registra una fuente. placeId number, o nil + match fn para ids que rotan.
+function Bridge.register(placeId, source, match)
+	assert(type(source) == "table" and type(source.scan) == "function" and type(source.press) == "function",
+		"Bridge.register: la fuente necesita scan() y press()")
+	if placeId then
+		byPlace[placeId] = source
+	elseif match then
+		table.insert(matchers, {match = match, source = source})
+	end
+end
+
+--- La fuente que aplica al juego actual. Nunca nil: cae en universal.
+function Bridge.current()
+	local ok, placeId = pcall(function()
+		return game.PlaceId
+	end)
+	if ok and byPlace[placeId] then
+		return byPlace[placeId]
+	end
+	for _, m in ipairs(matchers) do
+		local mok, hit = pcall(m.match, game)
+		if mok and hit then
+			return m.source
+		end
+	end
+	if not universal then
+		universal = plv_import("src/game/sources/universal.lua")
+	end
+	return universal
+end
+
+--- Universals explícitos (para tests y overrides razonados).
+function Bridge.setUniversal(source)
+	universal = source
+end
+
+return Bridge
+]=]
+
+__src["src/game/World.luau"] = [=[
+--[[
+	World.luau — la puerta a la estética DEL MUNDO (no del menú).
+
+	Cielo, filtros de color, niebla, packs: eso es apariencia del juego,
+	client-side. Los módulos NO crean estas instancias directamente — pasan
+	por acá — porque dos reglas se cuidan en un solo lugar:
+
+	  1. Restaurar: todo lo aplicado sabe volver atrás. disable = el juego
+	     queda como estaba. Nada de efectos zombie ni cielos que se quedan.
+	  2. Presupuesto: los efectos del mundo entran al mismo techo duro que
+	     los del menú cuando Effects/Budget aterrice (paso 6). Ya quedan
+	     contados acá con `cost`.
+
+	Los módulos llaman World.applyX(...) / World.restore(...); nunca
+	Instance.new contra Lighting desde un módulo (lo vigila el gate).
+]]
+
+local World = {}
+
+-- lazy: los tests corren esto sin Roblox (y los presets son dato puro)
+local function L()
+	return game:GetService("Lighting")
+end
+
+-- Lo que tenemos aplicado, para restaurar después. Cada entrada sabe
+-- deshacerse.
+local applied = {} -- [key] = {cleanup = fn, cost = number, desc = string}
+
+--- Qué está aplicado ahora (para debug/inspector futuro).
+function World.applied()
+	local out = {}
+	for key, a in pairs(applied) do
+		table.insert(out, {key = key, cost = a.cost, desc = a.desc})
+	end
+	return out
+end
+
+------------------------------------------------ filtros de color
+
+-- Presets curados — salen de la misma paleta que el menú, nunca de
+-- primarios. Los sliders del módulo los pisan a gusto.
+World.FILTER_PRESETS = {
+	normal = {brightness = 0, contrast = 0, saturation = 0, tint = nil, fog = 0},
+	nocturno = {brightness = -0.04, contrast = 0.08, saturation = -0.2, tint = "2563EB", fog = 0.35},
+	cine = {brightness = 0, contrast = 0.12, saturation = 0.1, tint = "F59E0B", fog = 0.1},
+	frio = {brightness = 0.01, contrast = 0.05, saturation = -0.1, tint = "3B82F6", fog = 0.2},
+	calido = {brightness = 0.01, contrast = 0.04, saturation = 0.12, tint = "EA7C47", fog = 0.05},
+	gris = {brightness = -0.01, contrast = 0.1, saturation = -1, tint = nil, fog = 0},
+}
+
+local function hexToC3(hex)
+	hex = tostring(hex):gsub("#", "")
+	return Color3.fromRGB(
+		tonumber(hex:sub(1, 2), 16) or 0,
+		tonumber(hex:sub(3, 4), 16) or 0,
+		tonumber(hex:sub(5, 6), 16) or 0
+	)
+end
+
+--- Aplica (o reemplaza) el filtro de cámara. props sigue FILTER_PRESETS.
+--- Restaurable: World.restore("filtro") deja Lighting como estaba.
+function World.applyFilter(props)
+	local key = "filtro"
+	if not applied[key] then
+		-- guardar y SACAR los efectos originales (si no, se apilan con los nuestros)
+		applied[key] = {cleanup = nil, cost = 1, desc = "ColorCorrection + Atmosphere"}
+		local cc = L():FindFirstChildOfClass("ColorCorrectionEffect")
+		local at = L():FindFirstChildOfClass("Atmosphere")
+		if cc then cc.Parent = nil end
+		if at then at.Parent = nil end
+		applied[key].cleanup = function()
+			local ours = L():FindFirstChild("PolloV2_FX")
+			if ours then ours:Destroy() end
+			local fog = L():FindFirstChild("PolloV2_Fog")
+			if fog then fog:Destroy() end
+			if cc then cc.Parent = L() end
+			if at then at.Parent = L() end
+		end
+	end
+
+	local fx = L():FindFirstChild("PolloV2_FX")
+	if not fx then
+		fx = Instance.new("ColorCorrectionEffect")
+		fx.Name = "PolloV2_FX"
+		fx.Parent = L()
+	end
+	fx.Brightness = props.brightness or 0
+	fx.Contrast = props.contrast or 0
+	fx.Saturation = props.saturation or 0
+	fx.TintColor = props.tint and hexToC3(props.tint) or hexToC3("EDEDEF") -- hueso, nunca blanco puro
+
+	local fogAmount = props.fog or 0
+	local atm = L():FindFirstChild("PolloV2_Fog")
+	if not atm then
+		atm = Instance.new("Atmosphere")
+		atm.Name = "PolloV2_Fog"
+		atm.Parent = L()
+	end
+	atm.Density = 0.25 + fogAmount * 0.5
+	atm.Offset = 0
+	atm.Color = hexToC3("3B82F6")
+	atm.Decay = hexToC3("1C1C1F")
+	if fogAmount <= 0 then
+		atm.Density = 0.25
+		atm.Offset = 0.5
+	end
+end
+
+------------------------------------------------ cielo
+
+--- Aplica un sky por asset ids (las 6 caras). Restaurable.
+function World.applySky(ids)
+	local key = "cielo"
+	if not applied[key] then
+		local originales = {}
+		for _, s in ipairs(L():GetChildren()) do
+			if s:IsA("Sky") then
+				table.insert(originales, s)
+				s.Parent = nil
+			end
+		end
+		applied[key] = {
+			cost = 1,
+			desc = "Sky custom",
+			cleanup = function()
+				local ours = L():FindFirstChild("PolloV2_Sky")
+				if ours then ours:Destroy() end
+				for _, s in ipairs(originales) do
+					s.Parent = L()
+				end
+			end,
+		}
+	end
+
+	local sky = L():FindFirstChild("PolloV2_Sky")
+	if not sky then
+		sky = Instance.new("Sky")
+		sky.Name = "PolloV2_Sky"
+		sky.Parent = L()
+	end
+	sky.SkyboxBk = ids.bk or ""
+	sky.SkyboxDn = ids.dn or ""
+	sky.SkyboxFt = ids.ft or ""
+	sky.SkyboxLf = ids.lf or ""
+	sky.SkyboxRt = ids.rt or ""
+	sky.SkyboxUp = ids.up or ""
+end
+
+------------------------------------------------ restaurar
+
+--- Restaura UNA cosa (key = "cielo" | "filtro") o TODO (key = nil).
+function World.restore(key)
+	if key then
+		local a = applied[key]
+		if a and a.cleanup then
+			pcall(a.cleanup)
+		end
+		applied[key] = nil
+		return
+	end
+	for k, a in pairs(applied) do
+		if a.cleanup then
+			pcall(a.cleanup)
+		end
+		applied[k] = nil
+	end
+end
+
+return World
+]=]
+
+__src["src/game/sources/ejemplo.lua"] = [=[
+--[[
+	ejemplo.lua — PLANTILLA para adaptar un juego. Copiala como
+	sources/<juego>.lua, poné el PlaceId real y completá scan/press.
+
+	No registra nada (placeId = 0 no existe): es copiable, no cargable.
+	Un módulo universal (Killaura, AutoFarm, ...) consume esto sin cambios.
+]]
+
+local Bridge = plv_import("src/game/Bridge.luau")
+
+local PLACE_ID = 0 -- ← el PlaceId del juego (de la URL de Roblox)
+
+local source = {
+	name = "ejemplo",
+
+	--- Devuelve objetivos como {label, instance}:
+	--- lo que hay (opciones de un shop, jugadores válidos, botones del juego).
+	scan = function()
+		local out = {}
+		-- ejemplo: jugadores vivos con equipo distinto
+		-- for _, p in ipairs(game:GetService("Players"):GetPlayers()) do
+		--     if p ~= game:GetService("Players").LocalPlayer and p.Character then
+		--         table.insert(out, {label = p.Name, instance = p.Character})
+		--     end
+		-- end
+		return out
+	end,
+
+	--- Usa UNO de los objetivos. `target` es exactamente el instance que
+	--- devolvió scan() (el que llama lo tiene; la fuente no re-escanea).
+	--- Devuelve true si la acción se hizo.
+	press = function(label, target)
+		-- ejemplo: click en un botón del juego cuyo texto es `label`
+		return false
+	end,
+}
+
+if PLACE_ID ~= 0 then
+	Bridge.register(PLACE_ID, source)
+end
+
+return source
+]=]
+
+__src["src/game/sources/universal.lua"] = [=[
+--[[
+	universal.lua — la fuente de último recurso.
+
+	No sabe nada del juego: no escanea nada y no puede presionar nada. Los
+	módulos que la usen simplemente no encuentran objetivos (y su onTick lo
+	maneja tranquilo). Es el piso, no un error.
+]]
+
+return {
+	name = "universal",
+
+	scan = function()
+		return {}
+	end,
+
+	press = function(_label, _target)
+		return false
+	end,
+}
+]=]
+
+__src["src/modules/combat/killaura.lua"] = [=[
+--[[
+	Killaura — módulo de ejemplo.
+
+	Declarado con los builders (src/core/Builders.luau): esto ES la tabla de
+	la arquitectura §1, solo que escrita sin ruido. Los callbacks imprimen;
+	la lógica de juego llega en el paso 8 (GameSource).
+
+	Contrato vigente: ni instancias, ni colores, ni hooks
+	(tools/check_module_contract.py).
+]]
+
+local B = plv_import("src/core/Builders.luau")
+
+local m = B.module("killaura", "combat", "Killaura") {
+	B.slider("reach", "Reach", 5, 30, 12),
+	B.slider("hitmin", "Hitreg min", 1, 40, 35),
+	B.slider("hitmax", "Hitreg max", 1, 40, 36),
+	B.slider("targets", "Max targets", 1, 5, 1),
+	B.toggle("team", "Team check", true),
+}
+
+m.description = "Spec de muestra. No pega a nada todavía; solo imprime."
+
+function m.onEnable()
+	print("[PolloV2] killaura → ON")
+end
+
+function m.onDisable()
+	print("[PolloV2] killaura → OFF")
+end
+
+function m.onTick(dt)
+	-- paso 1: sin lógica de juego
+end
+
+function m.onChange(id, value)
+	print(("[PolloV2] killaura.%s = %s"):format(id, tostring(value)))
+end
+
+return m
+]=]
+
+__src["src/modules/index.lua"] = [=[
+--[[
+	index.lua — qué módulos carga el menú.
+
+	Agregar un módulo = crear el archivo en su categoría + una línea acá.
+	(Con el loader HTTP no se puede listar un directorio; el índice es la
+	versión honesta de "descubrimiento automático".)
+]]
+
+return {
+	"combat/killaura",
+	"movement/speed",
+	"visual/esp",
+	"world/filtros",
+	"world/sky",
+	"misc/antiafk",
+}
+]=]
+
+__src["src/modules/misc/antiafk.lua"] = [=[
+--[[
+	AntiAFK — muestra note / group / slider / button / separator.
+	Sin lógica de juego hasta el paso 8.
+]]
+
+local B = plv_import("src/core/Builders.luau")
+
+local m = B.module("antiafk", "misc", "AntiAFK") {
+	B.note("aviso", "Esto es un spec: no toca el juego todavía. Sirve para probar todos los kinds del árbol."),
+	B.group("general", "General") {
+		B.toggle("warn", "Avisar en consola", true),
+		B.slider("interval", "Intervalo (s)", 10, 300, 60, 5),
+	},
+	B.separator("sep1"),
+	B.button("test", "Probar", function()
+		print("[PolloV2] antiafk: click — el botón funciona")
+	end),
+}
+
+function m.onEnable()
+	print("[PolloV2] antiafk → ON")
+end
+
+function m.onDisable()
+	print("[PolloV2] antiafk → OFF")
+end
+
+function m.onChange(id, value)
+	print(("[PolloV2] antiafk.%s = %s"):format(id, tostring(value)))
+end
+
+return m
+]=]
+
+__src["src/modules/movement/speed.lua"] = [=[
+--[[
+	Speed — muestra slider / bind / toggle / text.
+	Sin lógica de juego hasta el paso 8.
+]]
+
+local B = plv_import("src/core/Builders.luau")
+
+local m = B.module("speed", "movement", "Speed") {
+	B.slider("speed", "Velocidad", 16, 120, 16),
+	B.bind("hotkey", "Tecla rápida"),
+	B.toggle("aironly", "Solo en el aire", false),
+	B.text("nickname", "Apodo en HUD", "", "ej. flash"),
+}
+
+m.description = "Mueve al personaje en el paso 8. Hoy solo declara su spec."
+
+function m.onEnable()
+	print("[PolloV2] speed → ON")
+end
+
+function m.onDisable()
+	print("[PolloV2] speed → OFF")
+end
+
+function m.onChange(id, value)
+	print(("[PolloV2] speed.%s = %s"):format(id, tostring(value)))
+end
+
+return m
+]=]
+
+__src["src/modules/visual/esp.lua"] = [=[
+--[[
+	ESP — muestra toggle / dropdown / color / range.
+	Sin lógica de juego hasta el paso 8.
+]]
+
+local B = plv_import("src/core/Builders.luau")
+
+local m = B.module("esp", "visual", "ESP") {
+	B.toggle("players", "Jugadores", true),
+	B.toggle("tracers", "Tracers", false),
+	B.dropdown("style", "Estilo", {"Caja", "Esqueleto", "Nombre"}, "Caja"),
+	B.color("accent", "Color"),
+	B.range("distance", "Distancia", 0, 500, 25, 250, 5),
+}
+
+m.description = "Dibuja en el paso 8. Hoy solo declara su spec."
+
+function m.onEnable()
+	print("[PolloV2] esp → ON")
+end
+
+function m.onDisable()
+	print("[PolloV2] esp → OFF")
+end
+
+function m.onChange(id, value)
+	if type(value) == "table" then
+		value = tostring(value[1]) .. " – " .. tostring(value[2])
+	end
+	print(("[PolloV2] esp.%s = %s"):format(id, tostring(value)))
+end
+
+return m
+]=]
+
+__src["src/modules/world/filtros.lua"] = [=[
+--[[
+	Filtros — la primera pieza de estética del mundo que ya funciona.
+
+	Presets curados (salen de la paleta, nunca de primarios) + sliders para
+	retocar. Todo client-side, todo restaurable: al desactivar, Lighting
+	vuelve a estar EXACTAMENTE como estaba (World cuida eso, no el módulo).
+]]
+
+local B = plv_import("src/core/Builders.luau")
+local World = plv_import("src/game/World.luau")
+
+local PRESETS = {"normal", "nocturno", "cine", "frio", "calido", "gris"}
+
+local valores = {
+	preset = "nocturno",
+	brillo = 0,
+	contraste = 0,
+	saturacion = 0,
+	tonalidad = nil,
+	neblina = 0,
+}
+
+local function aplicar()
+	local p = {}
+	for k, v in pairs(World.FILTER_PRESETS[valores.preset] or World.FILTER_PRESETS.normal) do
+		p[k] = v
+	end
+	-- los sliders pisan al preset (0 = "lo que diga el preset")
+	if valores.brillo ~= 0 then p.brightness = valores.brillo / 100 end
+	if valores.contraste ~= 0 then p.contrast = valores.contraste / 100 end
+	if valores.saturacion ~= 0 then p.saturation = valores.saturacion / 100 end
+	if valores.tonalidad then p.tint = valores.tonalidad end
+	if valores.neblina ~= 0 then p.fog = valores.neblina / 100 end
+	World.applyFilter(p)
+end
+
+local m = B.module("filtros", "world", "Filtros") {
+	B.dropdown("preset", "Preset", PRESETS, "nocturno"),
+	B.slider("brillo", "Brillo", -50, 50, 0),
+	B.slider("contraste", "Contraste", -50, 50, 0),
+	B.slider("saturacion", "Saturación", -100, 100, 0),
+	B.color("tonalidad", "Tonalidad"),
+	B.slider("neblina", "Neblina", 0, 100, 0),
+}
+
+m.description = "Color del juego, client-side. Al apagar se restaura todo."
+
+function m.onEnable()
+	-- valores declarados → estado local → mundo
+	aplicar()
+end
+
+function m.onDisable()
+	World.restore("filtro")
+end
+
+function m.onChange(id, value, isActive)
+	valores[id] = value
+	if isActive then
+		aplicar() -- retocar en vivo, como el tema
+	end
+end
+
+return m
+]=]
+
+__src["src/modules/world/sky.lua"] = [=[
+--[[
+	Cielo — skybox custom por asset ids, desde el cliente.
+
+	Pegás los ids de las 6 caras (enum SkyboxBk/Dn/Ft/Lf/Rt/Up de cualquier
+	skybox existente, o assets propios subidos por vos). Al desactivar, el
+	cielo original del juego vuelve solo.
+
+	El plan de packs completos (texturas del mapa, sonidos) está en
+	docs/pollov2/plan-estetica.md — necesita writefile/getcustomasset y es
+	su propio paso.
+]]
+
+local B = plv_import("src/core/Builders.luau")
+local World = plv_import("src/game/World.luau")
+
+local caras = {bk = "", dn = "", ft = "", lf = "", rt = "", up = ""}
+
+local function aplicar()
+	World.applySky(caras)
+end
+
+local m = B.module("sky", "world", "Cielo") {
+	B.note("como", "Pegá los asset ids de las 6 caras (rbxassetid://... o un número). Podés sacarlos de cualquier Sky existente."),
+	B.text("ft", "Frente (SkyboxFt)", "", "rbxassetid://…"),
+	B.text("bk", "Atrás (SkyboxBk)", "", "rbxassetid://…"),
+	B.text("lf", "Izquierda (SkyboxLf)", "", "rbxassetid://…"),
+	B.text("rt", "Derecha (SkyboxRt)", "", "rbxassetid://…"),
+	B.text("up", "Arriba (SkyboxUp)", "", "rbxassetid://…"),
+	B.text("dn", "Abajo (SkyboxDn)", "", "rbxassetid://…"),
+	B.separator("sep1"),
+	B.button("aplicar", "Aplicar cielo", function()
+		if caras.ft ~= "" or caras.bk ~= "" then
+			aplicar()
+			print("[PolloV2] cielo aplicado")
+		else
+			print("[PolloV2] cargá al menos una cara antes de aplicar")
+		end
+	end),
+}
+
+m.description = "Skybox propio, client-side. Al apagar vuelve el del juego."
+
+function m.onEnable()
+	if caras.ft ~= "" or caras.bk ~= "" then
+		aplicar()
+	end
+end
+
+function m.onDisable()
+	World.restore("cielo")
+end
+
+local CARAS = {ft = true, bk = true, lf = true, rt = true, up = true, dn = true}
+function m.onChange(id, value, _isActive)
+	if CARAS[id] and type(value) == "string" then
+		-- aceptar "12345" como rbxassetid://12345
+		if value ~= "" and not value:match("^rbxassetid://") and tonumber(value) then
+			value = "rbxassetid://" .. value
+		end
+		caras[id] = value
+		-- si el cielo está aplicado, retocar en vivo
+		local aplicado = false
+		for _, a in ipairs(World.applied()) do
+			if a.key == "cielo" then
+				aplicado = true
+			end
+		end
+		if aplicado then
+			aplicar()
+		end
+	end
+end
+
+return m
+]=]
+
+__src["src/platform/Input.luau"] = [=[
+--[[
+	Input.luau — atajos globales del menú (desktop).
+
+	RightShift  → abrir/cerrar el menú
+	Ctrl+K      → enfocar la búsqueda
+	Esc         → (en el inspector del paso 4) deseleccionar
+
+	Devuelve una función de cleanup: menú desinstalado → cero listeners.
+]]
+
+local UserInputService = game:GetService("UserInputService")
+
+local Input = {}
+
+Input.TOGGLE_KEY = Enum.KeyCode.RightShift
+
+function Input.start(opts)
+	local conn = UserInputService.InputBegan:Connect(function(io, gameProcessed)
+		if gameProcessed then
+			return -- escribiendo en la búsqueda, chat, etc.
+		end
+		if io.KeyCode == Input.TOGGLE_KEY and opts.toggleMenu then
+			opts.toggleMenu()
+		elseif io.KeyCode == Enum.KeyCode.K and opts.focusSearch then
+			local ctrl = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+				or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
+			if ctrl then
+				opts.focusSearch()
+			end
+		end
+	end)
+
+	return function()
+		conn:Disconnect()
+	end
+end
+
+return Input
+]=]
+
+__src["src/platform/Loader.luau"] = [=[
+--[[
+	Loader.luau — entrada para executors (HTTP, archivo por archivo).
+
+	Cada archivo de src/ se baja de raw.githubusercontent.com y se compila
+	con loadstring. `plv_import` es el require del proyecto: cachea por path
+	y es el mismo mecanismo que usa el bundle embebido.
+
+	En desarrollo el cache-buster evita el CDN de raw (~5 min de TTL), así
+	el ciclo de feedback es "pushear → ejecutar", no "pushear → esperar".
+]]
+
+local BASE = "https://raw.githubusercontent.com/XzAngel19/PolloV2/arena/01a041b8-pollov2/"
+local NOCACHE = true -- mientras estamos en paso 1
+
+local env = (getgenv and getgenv()) or _G
+
+local function httpGet(url)
+	if NOCACHE then
+		url = url .. (url:find("?", 1, true) and "&" or "?") .. "nc=" .. tostring(math.floor(os.clock() * 1e6))
+	end
+	local ok, res = pcall(function()
+		return game:HttpGet(url)
+	end)
+	if ok and type(res) == "string" and #res > 0 then
+		return res
+	end
+	local req = (syn and syn.request) or (http and http.request) or http_request or request
+	assert(req, "PolloV2: este executor no tiene HttpGet ni request")
+	local r = req({Url = url, Method = "GET"})
+	assert(r and r.StatusCode and r.StatusCode < 400, "PolloV2: HTTP " .. tostring(r and r.StatusCode) .. " en " .. url)
+	return r.Body
+end
+
+local cache = {}
+local loading = {}
+
+local function plv_import(path)
+	if cache[path] ~= nil then
+		return cache[path]
+	end
+	assert(not loading[path], "PolloV2: import circular en " .. path)
+	loading[path] = true
+	local src = httpGet(BASE .. path)
+	local fn, err = loadstring(src, "@PolloV2/" .. path)
+	assert(fn, "PolloV2: error compilando " .. path .. ": " .. tostring(err))
+	local mod = fn()
+	cache[path] = mod
+	loading[path] = nil
+	return mod
+end
+env.plv_import = plv_import
+
+-- re-ejecutar el loader nunca deja dos menús vivos
+local prev = rawget(env, "PolloV2")
+if type(prev) == "table" and prev.shutdown then
+	pcall(prev.shutdown)
+end
+
+local ok, result = pcall(function()
+	local Main = plv_import("src/Main.luau")
+	return Main.start()
+end)
+
+if not ok then
+	warn("[PolloV2] falló la carga: " .. tostring(result))
+	return nil
+end
+
+env.PolloV2 = result
+return result
+]=]
+
+__src["src/ui/CategoryWindow.luau"] = [=[
+--[[
+	CategoryWindow.luau — la ventana flotante genérica.
+
+	La ÚNICA clase de ventana: categorías (Combat, Mundo…), pegatinas y la
+	búsqueda. Las opciones de un módulo NO son una ventana — se despliegan
+	en línea bajo su fila.
+
+	Compacta y densa: header arrastrable con título + ×, contenido con
+	scroll y alto justo con techo. populate(content, scope) llena las filas;
+	repopulate() las reconstruye (lo usa la búsqueda en vivo).
+
+	El contenido mantiene las rutas de identidad: panel/<cat>/<mod>/... —
+	la pieza es la misma aunque viva afuera del riel.
+]]
+
+local Renderer = plv_import("src/ui/Renderer.luau")
+local Styles = plv_import("src/ui/Styles.luau")
+
+local TweenService = game:GetService("TweenService")
+
+local c3 = Renderer.c3
+local mk = function(class, props)
+	local inst = Instance.new(class)
+	for k, v in pairs(props) do
+		inst[k] = v
+	end
+	return inst
+end
+
+local CategoryWindow = {}
+CategoryWindow.__index = CategoryWindow
+
+--- opts: {id, label, width?, populate(content, scope), onClose(win)}
+function CategoryWindow.new(gui, opts)
+	local self = setmetatable({}, CategoryWindow)
+	local M = Styles.metrics
+	local C = Styles.colors
+	self.opts = opts
+	self.id = opts.id
+	self.scope = "win:" .. opts.id
+	self.width = opts.width or M.windowWidth
+
+	local chrome = "window/" .. opts.id
+
+	local win = Renderer.tag(mk("Frame", {
+		Name = "Window_" .. opts.id,
+		BackgroundColor3 = c3(C.panel),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(self.width, M.windowHeaderHeight),
+		ClipsDescendants = true,
+	}), chrome)
+	Renderer.corner(win)
+	Renderer.edge(win)
+	win.Parent = gui
+	self.instance = win
+
+	-- header: título + ×; arrastrable
+	local header = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, M.windowHeaderHeight),
+	}), chrome .. "/header")
+	header.Parent = win
+	local hc = Instance.new("UICorner")
+	hc.CornerRadius = UDim.new(0, M.radius)
+	hc.Parent = header
+	local cap = mk("Frame", {
+		BackgroundColor3 = c3(C.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, M.radius),
+		Position = UDim2.new(0, 0, 1, -M.radius),
+	})
+	cap.Parent = header
+
+	Renderer.label(header, chrome .. "/title", opts.label, {
+		bold = true,
+		size = Styles.text.dim,
+		size2d = UDim2.new(1, -48, 1, 0),
+		pos = UDim2.new(0, 10, 0, 0),
+		truncate = true,
+	})
+
+	local closeBtn = Renderer.tag(mk("TextButton", {
+		BackgroundTransparency = 1,
+		Text = "×",
+		Font = Enum.Font[Styles.text.font],
+		TextSize = Styles.text.title,
+		TextColor3 = c3(C.ash),
+		Size = UDim2.new(0, M.windowHeaderHeight, 1, 0),
+		Position = UDim2.new(1, -M.windowHeaderHeight, 0, 0),
+	}), chrome .. "/close")
+	closeBtn.Parent = header
+	closeBtn.MouseEnter:Connect(function()
+		closeBtn.TextColor3 = c3(C.danger)
+	end)
+	closeBtn.MouseLeave:Connect(function()
+		closeBtn.TextColor3 = c3(C.ash)
+	end)
+	closeBtn.Activated:Connect(function()
+		self:close()
+	end)
+
+	-- contenido: filas densas; alto justo con techo
+	local content = Renderer.tag(mk("ScrollingFrame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.new(0, 0, 0, M.windowHeaderHeight + 4),
+		Size = UDim2.new(1, 0, 0, 120),
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = c3(C.line),
+	}), chrome .. "/content")
+	local layout = Instance.new("UIListLayout")
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Padding = UDim.new(0, 3)
+	layout.Parent = content
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 8)
+	pad.PaddingRight = UDim.new(0, 8)
+	pad.PaddingTop = UDim.new(0, 2)
+	pad.Parent = content
+	content.Parent = win
+	self.content = content
+	self.layout = layout
+
+	local function fit()
+		local used = self.layout.AbsoluteContentSize.Y
+		local h = math.clamp(used + 10, 60, Styles.metrics.windowMaxHeight)
+		self.content.Size = UDim2.new(1, 0, 0, h)
+		self.fullHeight = Styles.metrics.windowHeaderHeight + 6 + h
+		if self.instance.Visible and not self._animating then
+			self.instance.Size = UDim2.fromOffset(self.width, self.fullHeight)
+		end
+	end
+	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(fit)
+	task.defer(fit)
+	self._fit = fit
+
+	Renderer.draggable(header, win)
+
+	if opts.populate then
+		opts.populate(content, self.scope)
+	end
+	return self
+end
+
+--- Reconstruye las filas (búsqueda en vivo). No toca el header.
+function CategoryWindow:repopulate()
+	for _, ch in ipairs(self.content:GetChildren()) do
+		if ch:IsA("GuiObject") then
+			ch:Destroy()
+		end
+	end
+	if self.opts.populate then
+		self.opts.populate(self.content, self.scope)
+	end
+	self._fit()
+end
+
+function CategoryWindow:unroll()
+	local M = Styles.metrics
+	self._animating = true
+	local target = self.fullHeight or 120
+	local t = TweenService:Create(self.instance, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = UDim2.fromOffset(self.width, target),
+	})
+	t.Completed:Connect(function(state)
+		if state == Enum.PlaybackState.Completed then
+			self._animating = false
+		end
+	end)
+	t:Play()
+end
+
+function CategoryWindow:focus()
+	self._zbase = (self._zbase or 20) + 1
+	self.instance.ZIndex = self._zbase
+	local stroke = self.instance:FindFirstChildOfClass("UIStroke")
+	if stroke then
+		stroke.Color = c3(Styles.colors.accent)
+		TweenService:Create(stroke, TweenInfo.new(0.3), {Color = c3(Styles.colors.line)}):Play()
+	end
+end
+
+function CategoryWindow:close()
+	if self.opts.onClose then
+		self.opts.onClose(self)
+	end
+	self.instance:Destroy()
+end
+
+return CategoryWindow
+]=]
+
+__src["src/ui/Dock.luau"] = [=[
+--[[
+	Dock.luau — el logo. Lo único vivo cuando el menú está cerrado.
+
+	dock/logo: 40×40, acento curado, arrastrable. Tap/click corto abre o
+	cierra el panel; arrastrar lo mueve (con umbral para no confundir tap
+	con drag). En mobile esto es TODA la interacción de apertura.
+]]
+
+local Renderer = plv_import("src/ui/Renderer.luau")
+local Styles = plv_import("src/ui/Styles.luau")
+
+local UserInputService = game:GetService("UserInputService")
+
+local c3 = Renderer.c3
+
+local Dock = {}
+
+function Dock.new(gui, opts)
+	local M = Styles.metrics
+	local C = Styles.colors
+
+	local btn = Renderer.tag((function()
+		local b = Instance.new("TextButton")
+		b.Name = "Dock"
+		b.BackgroundColor3 = c3(C.accent)
+		b.BorderSizePixel = 0
+		b.Size = UDim2.fromOffset(M.dockSize, M.dockSize)
+		b.Position = UDim2.fromOffset(16, 16)
+		b.Font = Enum.Font[Styles.text.fontBold]
+		b.TextSize = 18
+		b.TextColor3 = c3(C.bone)
+		b.Text = "P"
+		b.AutoButtonColor = true
+		return b
+	end)(), "dock/logo")
+	Renderer.corner(btn, 10)
+
+	local shadow = Renderer.edge(btn)
+	shadow.Color = c3(C.accentDim)
+
+	btn.Parent = gui
+
+	-- drag con umbral: menos de 6px de movimiento cuenta como tap
+	local startPos, origin, moved = nil, nil, false
+
+	btn.InputBegan:Connect(function(io)
+		if io.UserInputType == Enum.UserInputType.MouseButton1
+			or io.UserInputType == Enum.UserInputType.Touch then
+			startPos = io.Position
+			origin = btn.Position
+			moved = false
+		end
+	end)
+
+	Renderer.connect(UserInputService.InputChanged, function(io)
+		if not startPos then
+			return
+		end
+		if io.UserInputType ~= Enum.UserInputType.MouseMovement
+			and io.UserInputType ~= Enum.UserInputType.Touch then
+			return
+		end
+		local d = io.Position - startPos
+		if d.Magnitude > 6 then
+			moved = true
+		end
+		if moved then
+			btn.Position = UDim2.new(0, origin.X.Offset + d.X, 0, origin.Y.Offset + d.Y)
+		end
+	end)
+
+	Renderer.connect(UserInputService.InputEnded, function(io)
+		if io.UserInputType ~= Enum.UserInputType.MouseButton1
+			and io.UserInputType ~= Enum.UserInputType.Touch then
+			return
+		end
+		if startPos and not moved and opts.onToggle then
+			opts.onToggle()
+		end
+		startPos = nil
+		moved = false
+	end)
+
+	return {instance = btn}
+end
+
+return Dock
+]=]
+
+__src["src/ui/Panel.luau"] = [=[
+--[[
+	Panel.luau — el riel principal: compacto, fijo, a la izquierda.
+
+	Estética tipo Vape, a nuestra manera:
+
+	- El riel es un apilado de CATEGORÍAS (baldosa + nombre). Click abre su
+	  ventana flotante — ahí, y solo ahí, viven los módulos.
+	- Las ventanas son infinitas y arrastrables; las opciones de cada
+	  módulo se despliegan EN LÍNEA bajo su fila (botón +). Nada de
+	  ventanas por módulo.
+	- El buscador del riel abre la ventana de Resultados, que filtra en
+	  vivo mientras escribís.
+	- Nada raro en las esquinas: sin agarres de resize; el riel siempre
+	  cabe en pantalla por diseño.
+
+	Rutas de identidad: rail/<cat> para el riel, window/<id> para cromos de
+	ventana, y los módulos siguen siendo panel/<cat>/<mod>/... estén donde
+	estén.
+]]
+
+local Renderer = plv_import("src/ui/Renderer.luau")
+local CategoryWindow = plv_import("src/ui/CategoryWindow.luau")
+local Styles = plv_import("src/ui/Styles.luau")
+
+local TweenService = game:GetService("TweenService")
+
+local c3 = Renderer.c3
+local mk = function(class, props)
+	local inst = Instance.new(class)
+	for k, v in pairs(props) do
+		inst[k] = v
+	end
+	return inst
+end
+
+local CATEGORY_LABELS = {
+	combat = "Combat",
+	movement = "Movimiento",
+	visual = "Visual",
+	world = "Mundo",
+	player = "Jugador",
+	misc = "Misc",
+}
+local CATEGORY_ORDER = {"combat", "movement", "visual", "world", "player", "misc"}
+
+local ROW_H = Styles.metrics.rowHeight
+
+local Panel = {}
+Panel.__index = Panel
+
+-- -- riel ------------------------------------------------------------------------
+
+function Panel.new(gui, host, widgets)
+	local self = setmetatable({}, Panel)
+	self.host = host
+	self.widgets = widgets
+	self.gui = gui
+	self.enabledWatchers = {} -- {modId, scope, fn}
+	self.windows = {} -- [id] = CategoryWindow
+	self._cascade = 0
+
+	local M = Styles.metrics
+	local C = Styles.colors
+
+	local vp = gui.AbsoluteSize
+	if vp.Y < 10 then
+		local cam = workspace.CurrentCamera
+		vp = cam and cam.ViewportSize or Vector2.new(1366, 768)
+	end
+	self.size = Vector2.new(M.railWidth, math.clamp(math.floor(vp.Y * M.railHeightScale), M.railMinHeight, M.railMaxHeight))
+	self.pos = Vector2.new(14, math.max((vp.Y - self.size.Y) / 2, 12))
+
+	local rail = Renderer.tag(mk("Frame", {
+		Name = "Rail",
+		BackgroundColor3 = c3(C.panel),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(self.size.X, self.size.Y),
+		Position = UDim2.fromOffset(self.pos.X, self.pos.Y),
+		ClipsDescendants = true,
+	}), "rail")
+	Renderer.corner(rail, M.radius + 2)
+	Renderer.edge(rail)
+	rail.Parent = gui
+	self.root = rail
+
+	-- marca (también agarre)
+	local top = Renderer.tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 40),
+	}), "rail/top")
+	top.Parent = rail
+
+	local mark = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.accent),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(10, 10),
+		Position = UDim2.new(0, M.padding, 0.5, -5),
+		Rotation = 45,
+	}), "rail/top/marca")
+	Renderer.corner(mark, 3)
+	mark.Parent = top
+
+	Renderer.label(top, "rail/top/title", "PolloV2", {
+		bold = true,
+		size = Styles.text.title,
+		pos = UDim2.new(0, M.padding + 20, 0, 0),
+		size2d = UDim2.new(1, -40, 1, 0),
+	})
+	Renderer.draggable(top, rail)
+
+	-- buscador
+	local search = Renderer.tag(mk("TextBox", {
+		BackgroundColor3 = c3(C.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, -M.padding * 2, 0, 26),
+		Position = UDim2.new(0, M.padding, 0, 44),
+		Font = Enum.Font[Styles.text.font],
+		TextSize = Styles.text.dim,
+		TextColor3 = c3(C.bone),
+		PlaceholderColor3 = c3(C.ash),
+		PlaceholderText = "Buscar… (Ctrl+K)",
+		Text = "",
+		ClearTextOnFocus = false,
+	}), "rail/search")
+	Renderer.corner(search, 6)
+	local spad = Instance.new("UIPadding")
+	spad.PaddingLeft = UDim.new(0, 10)
+	spad.Parent = search
+	search.Parent = rail
+	self.search = search
+
+	-- lista de categorías
+	local list = Renderer.tag(mk("ScrollingFrame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, -M.padding * 2, 1, -(78 + M.padding + 8)),
+		Position = UDim2.new(0, M.padding, 0, 78),
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = c3(C.line),
+	}), "rail/lista")
+	local ll = Instance.new("UIListLayout")
+	ll.SortOrder = Enum.SortOrder.LayoutOrder
+	ll.Padding = UDim.new(0, 3)
+	ll.Parent = list
+	list.Parent = rail
+
+	-- poblar: una fila por categoría presente + pegatinas
+	local byCat = {}
+	for _, mod in ipairs(host.modules) do
+		local cat = mod.category or "misc"
+		byCat[cat] = byCat[cat] or {}
+		table.insert(byCat[cat], mod)
+	end
+	self.byCat = byCat
+
+	local order = 0
+	for _, cat in ipairs(CATEGORY_ORDER) do
+		if byCat[cat] then
+			order = order + 1
+			self:buildCategoryRow(list, cat, byCat[cat], order)
+		end
+	end
+	if self.widgets then
+		order = order + 1
+		self:buildCategoryRow(list, "widget", self.widgets:list(), order, "Pegatinas")
+	end
+
+	search:GetPropertyChangedSignal("Text"):Connect(function()
+		self:onSearch(search.Text)
+	end)
+
+	-- limpiar el buscador al quedar vacío
+	search.FocusLost:Connect(function(enter)
+		if (search.Text or "") == "" then
+			self:closeSearch()
+		end
+	end)
+
+	host.onEnabledChange(function(mod)
+		self:notifyEnabled(mod)
+	end)
+
+	return self
+end
+
+--- fila del riel: baldosa + nombre + chevron; click = abrir ventana
+function Panel:buildCategoryRow(parent, cat, items, order, labelOverride)
+	local C = Styles.colors
+	local label = labelOverride or CATEGORY_LABELS[cat] or cat
+	local path = "rail/" .. cat
+
+	local row = Renderer.tag(mk("TextButton", {
+		BackgroundColor3 = c3(C.raised),
+		BackgroundTransparency = 0.55,
+		BorderSizePixel = 0,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, 38),
+		LayoutOrder = order,
+		AutoButtonColor = false,
+	}), path)
+	Renderer.corner(row, 6)
+
+	local tile, letra = Renderer.tile(row, path .. "/icono", label:sub(1, 1), 24)
+	tile.Position = UDim2.new(0, 8, 0.5, -12)
+
+	Renderer.label(row, path .. "/titulo", label, {
+		bold = true,
+		size = Styles.text.size,
+		size2d = UDim2.new(1, -78, 1, 0),
+		pos = UDim2.new(0, 42, 0, 0),
+		truncate = true,
+	})
+	Renderer.label(row, path .. "/cuenta", tostring(#items), {
+		color = C.ash,
+		size = Styles.text.small,
+		size2d = UDim2.new(0, 28, 1, 0),
+		pos = UDim2.new(1, -58, 0, 0),
+		align = Enum.TextXAlignment.Right,
+	})
+
+	Renderer.label(row, path .. "/chevron", "›", {
+		color = C.ash,
+		size = 17,
+		bold = true,
+		size2d = UDim2.new(0, 22, 1, 0),
+		pos = UDim2.new(1, -24, 0, 0),
+		align = Enum.TextXAlignment.Center,
+	})
+
+	row.MouseEnter:Connect(function()
+		TweenService:Create(row, TweenInfo.new(0.08), {BackgroundTransparency = 0}):Play()
+	end)
+	row.MouseLeave:Connect(function()
+		TweenService:Create(row, TweenInfo.new(0.1), {BackgroundTransparency = 0.55}):Play()
+	end)
+	row.Activated:Connect(function()
+		if cat == "widget" then
+			self:openWidgetsWindow()
+		else
+			self:openCategoryWindow(cat)
+		end
+	end)
+
+	row.Parent = parent
+end
+
+-- -- fila de módulo (dentro de ventanas): opciones EN LÍNEA ------------------------
+
+--- module → background, title, icon(tile), toggle, expand, drawer.
+function Panel:renderModule(parent, mod, order, scope)
+	local C = Styles.colors
+	local host = self.host
+	local cat = mod.category or "misc"
+	local path = "panel/" .. cat .. "/" .. mod.id
+
+	local row = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, ROW_H),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		LayoutOrder = order,
+	}), path)
+	Renderer.corner(row, 6)
+	local stroke = Renderer.edge(row)
+	stroke.Enabled = false
+
+	local head = Renderer.tag(mk("TextButton", {
+		BackgroundTransparency = 1,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, ROW_H),
+		AutoButtonColor = false,
+	}), path .. "/head")
+	head.Parent = row
+
+	local tile, letra = Renderer.tile(head, path .. "/icono", mod.icon or (mod.title or mod.id):sub(1, 1), 20)
+	tile.Position = UDim2.new(0, 8, 0.5, -10)
+
+	Renderer.label(head, path .. "/title", mod.title or mod.id, {
+		size = Styles.text.dim,
+		size2d = UDim2.new(1, -104, 1, 0),
+		pos = UDim2.new(0, 36, 0, 0),
+		truncate = true,
+	})
+
+	-- "+" despliega las opciones en línea (nunca una ventana)
+	local hasOptions = mod.spec and #mod.spec > 0
+	local plus = Renderer.tag(mk("TextButton", {
+		BackgroundTransparency = 1,
+		Text = "+",
+		Font = Enum.Font[Styles.text.fontBold],
+		TextSize = 15,
+		TextColor3 = c3(C.ash),
+		Size = UDim2.new(0, 20, 1, 0),
+		Position = UDim2.new(1, -20, 0, 0),
+		Visible = hasOptions,
+	}), path .. "/expand")
+	plus.Parent = head
+
+	-- toggle activar
+	local toggleApi = Renderer.toggle(head, path .. "/toggle", {id = "toggle", kind = "toggle", label = ""}, function()
+		return host.isEnabled(mod)
+	end, function(v)
+		host.setEnabled(mod, v)
+	end)
+	toggleApi.instance.Size = UDim2.new(0, 40, 1, 0)
+	toggleApi.instance.Position = UDim2.new(1, -60, 0, 0)
+
+	-- drawer: opciones, en línea bajo el head
+	local drawer = Renderer.tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		Position = UDim2.new(0, 0, 0, ROW_H),
+		Visible = false,
+	}), path .. "/drawer")
+	local dl = Instance.new("UIListLayout")
+	dl.SortOrder = Enum.SortOrder.LayoutOrder
+	dl.Padding = UDim.new(0, 4)
+	dl.Parent = drawer
+	local dp = Instance.new("UIPadding")
+	dp.PaddingLeft = UDim.new(0, 8)
+	dp.PaddingRight = UDim.new(0, 8)
+	dp.PaddingBottom = UDim.new(0, 8)
+	dp.Parent = drawer
+	drawer.Parent = row
+
+	local built = false
+	local function buildDrawer()
+		if built then
+			return
+		end
+		built = true
+		if mod.description then
+			local n = Renderer.note(drawer, path .. "/nota", {id = "nota", kind = "note", text = mod.description})
+			n.instance.LayoutOrder = 0
+		end
+		local sep = Renderer.separator(drawer, path .. "/sep")
+		sep.instance.LayoutOrder = 1
+		for i, node in ipairs(mod.spec or {}) do
+			local api = Renderer.node(drawer, path .. "/" .. node.id, node, {host = host, mod = mod})
+			if api and api.instance then
+				api.instance.LayoutOrder = 10 + i
+			end
+		end
+	end
+
+	local expanded = false
+	local function setExpanded(v)
+		if not hasOptions then
+			return
+		end
+		expanded = v
+		if v then
+			buildDrawer()
+		end
+		drawer.Visible = v
+		TweenService:Create(plus, TweenInfo.new(0.12), {Rotation = v and 45 or 0, TextColor3 = c3(v and C.accent or C.ash)}):Play()
+	end
+
+	-- click en el cuerpo = activar; "+" = desplegar
+	head.Activated:Connect(function()
+		host.toggle(mod)
+	end)
+	plus.Activated:Connect(function()
+		setExpanded(not expanded)
+	end)
+
+	local function applyEnabled(on)
+		stroke.Enabled = on
+		letra.TextColor3 = c3(on and C.accent or C.ash)
+	end
+	self:watchEnabled(mod.id, scope, function(on)
+		applyEnabled(on)
+		toggleApi.refresh()
+	end)
+	applyEnabled(host.isEnabled(mod))
+
+	head.MouseEnter:Connect(function()
+		TweenService:Create(row, TweenInfo.new(0.08), {BackgroundColor3 = c3(C.line)}):Play()
+	end)
+	head.MouseLeave:Connect(function()
+		TweenService:Create(row, TweenInfo.new(0.1), {BackgroundColor3 = c3(C.raised)}):Play()
+	end)
+
+	row.Parent = parent
+	return row
+end
+
+-- -- ventanas -----------------------------------------------------------------------
+
+function Panel:_spawnWindow(id, label, populate)
+	local existing = self.windows[id]
+	if existing then
+		existing:focus()
+		return existing
+	end
+
+	local win = CategoryWindow.new(self.gui, {
+		id = id,
+		label = label,
+		populate = populate,
+		onClose = function(w)
+			self.windows[w.id] = nil
+			self:purgeWatchers("win:" .. w.id)
+		end,
+	})
+
+	local M = Styles.metrics
+	-- cascada desde arriba-izquierda del riel, hacia adentro
+	local step = M.cascadeStep * (self._cascade % 6)
+	self._cascade = self._cascade + 1
+	local guiSize = self.gui.AbsoluteSize
+	local x = self.pos.X + self.size.X + 12 + step
+	if x + win.width > guiSize.X - 10 then
+		x = guiSize.X - win.width - 10 - (step % 50)
+	end
+	local y = math.clamp(self.pos.Y + step, 10, math.max(guiSize.Y - 140, 10))
+	win.instance.Position = UDim2.fromOffset(x, y)
+	win:unroll()
+
+	self.windows[id] = win
+	return win
+end
+
+function Panel:openCategoryWindow(cat)
+	local mods = self.byCat[cat] or {}
+	local label = CATEGORY_LABELS[cat] or cat
+	self:_spawnWindow(cat, label, function(content, scope)
+		for i, mod in ipairs(mods) do
+			self:renderModule(content, mod, i, scope)
+		end
+	end)
+end
+
+function Panel:openWidgetsWindow()
+	local defs = self.widgets:list()
+	self:_spawnWindow("pegatinas", "Pegatinas", function(content, scope)
+		for i, def in ipairs(defs) do
+			self:renderWidget(content, def, i, scope)
+		end
+	end)
+end
+
+-- -- búsqueda → ventana de resultados -------------------------------------------------
+
+function Panel:onSearch(text)
+	local q = (text or ""):lower()
+	if q == "" then
+		self:closeSearch()
+		return
+	end
+
+	local existed = self.windows["buscar"] ~= nil
+	local win = self:_spawnWindow("buscar", "Buscar", function(content, scope)
+		local i = 0
+		for _, mod in ipairs(self.host.modules) do
+			local title = (mod.title or mod.id):lower()
+			local catLabel = (CATEGORY_LABELS[mod.category or "misc"] or ""):lower()
+			if title:find(q, 1, true) or mod.id:lower():find(q, 1, true) or catLabel:find(q, 1, true) then
+				i = i + 1
+				self:renderModule(content, mod, i, scope)
+			end
+		end
+		if i == 0 then
+			local n = Renderer.note(content, "panel/buscar/vacio", {id = "vacio", kind = "note", text = "Sin resultados para «" .. q .. "»."})
+			n.instance.LayoutOrder = 1
+		end
+		for _, def in ipairs(self.widgets and self.widgets:list() or {}) do
+			if def.title:lower():find(q, 1, true) then
+				i = i + 1
+				self:renderWidget(content, def, 100 + i, scope)
+			end
+		end
+	end)
+
+	-- refresco en vivo: solo si ya existía (una ventana nueva ya pobló)
+	if existed then
+		self:purgeWatchers("win:buscar") -- sus filas van a morir
+		win:repopulate()
+	end
+	-- la ventana de búsqueda nace pegada al riel
+	win.instance.Position = UDim2.fromOffset(self.pos.X + self.size.X + 12, self.pos.Y)
+end
+
+function Panel:closeSearch()
+	local win = self.windows["buscar"]
+	if win then
+		win:close()
+	end
+end
+
+-- -- filas de pegatinas ----------------------------------------------------------------
+
+function Panel:renderWidget(parent, def, order, scope)
+	local C = Styles.colors
+	local path = "panel/widget/" .. def.id
+
+	local row = Renderer.tag(mk("TextButton", {
+		BackgroundColor3 = c3(C.raised),
+		BorderSizePixel = 0,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, 34),
+		LayoutOrder = order,
+		AutoButtonColor = false,
+	}), path)
+	Renderer.corner(row, 6)
+
+	local tile, letra = Renderer.tile(row, path .. "/icono", def.title:sub(1, 1), 20)
+	tile.Position = UDim2.new(0, 8, 0.5, -10)
+	letra.TextColor3 = c3(C.accent)
+
+	Renderer.label(row, path .. "/title", def.title, {
+		size = Styles.text.dim,
+		size2d = UDim2.new(1, -70, 1, 0),
+		pos = UDim2.new(0, 36, 0, 0),
+		truncate = true,
+	})
+
+	local indicator = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.accent),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(7, 7),
+		Position = UDim2.new(1, -18, 0.5, -3),
+		Visible = false,
+	}), path .. "/indicator")
+	Renderer.corner(indicator, 4)
+	indicator.Parent = row
+
+	row.MouseEnter:Connect(function()
+		row.BackgroundColor3 = c3(C.line)
+	end)
+	row.MouseLeave:Connect(function()
+		row.BackgroundColor3 = c3(C.raised)
+	end)
+	row.Activated:Connect(function()
+		self.widgets:toggle(def.id)
+		indicator.Visible = self.widgets:isVisible(def.id)
+	end)
+
+	row.Parent = parent
+	return row
+end
+
+-- -- visibilidad del riel ----------------------------------------------------------------
+
+function Panel:_animate(v)
+	if self._tween then
+		self._tween:Cancel()
+		self._tween = nil
+	end
+	local M = Styles.metrics
+	local root = self.root
+	if v then
+		root.Visible = true
+		root.Size = UDim2.fromOffset(self.size.X, 40)
+		self._tween = TweenService:Create(root, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = UDim2.fromOffset(self.size.X, self.size.Y),
+		})
+		self._tween:Play()
+	else
+		for _, w in pairs(self.windows) do
+			w.instance.Visible = false
+		end
+		self._tween = TweenService:Create(root, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+			Size = UDim2.fromOffset(self.size.X, 40),
+		})
+		self._tween.Completed:Connect(function(state)
+			if state == Enum.PlaybackState.Completed then
+				root.Visible = false
+				root.Size = UDim2.fromOffset(self.size.X, self.size.Y)
+			end
+		end)
+		self._tween:Play()
+	end
+end
+
+function Panel:isVisible()
+	return self.root.Visible
+end
+
+function Panel:setVisible(v)
+	if v == self.root.Visible then
+		return
+	end
+	self:_animate(v)
+	if v then
+		for _, w in pairs(self.windows) do
+			w.instance.Visible = true
+		end
+	end
+end
+
+-- -- watchers --------------------------------------------------------------------------
+
+function Panel:focusSearch()
+	if not self.root.Visible then
+		self:setVisible(true)
+	end
+	self.search:CaptureFocus()
+end
+
+function Panel:watchEnabled(modId, scope, fn)
+	table.insert(self.enabledWatchers, {modId = modId, scope = scope, fn = fn})
+end
+
+function Panel:purgeWatchers(scope)
+	local alive = {}
+	for _, w in ipairs(self.enabledWatchers) do
+		if w.scope ~= scope then
+			table.insert(alive, w)
+		end
+	end
+	self.enabledWatchers = alive
+end
+
+function Panel:notifyEnabled(mod)
+	local on = self.host.isEnabled(mod)
+	for _, w in ipairs(self.enabledWatchers) do
+		if w.modId == mod.id then
+			pcall(w.fn, on)
+		end
+	end
+end
+
+return Panel
+]=]
+
+__src["src/ui/Renderer.luau"] = [=[
+--[[
+	Renderer.luau — spec → instancias.
+
+	La decisión que ordena todo el proyecto: ningún módulo crea instancias.
+	Un módulo devuelve una especificación; ESTE archivo la interpreta.
+	(Aún no hay temas: los estilos salen de Styles.luau, hardcodeados de
+	fábrica. En el paso 2 esto pasa a resolver por rol con Theme/Resolve
+	sin que cambie ninguna firma.)
+
+	Reglas que ya viven acá:
+
+	- Todo lo renderizado lleva etiqueta de identidad: el atributo plv_path
+	  apunta a la ruta del nodo (y de cada sub-parte: track, knob, label...).
+	  El inspector del paso 4 va a vivir de ese atributo.
+	- Los números de un control se escriben directo, nunca se interpolan.
+	- Nada corre en loop: solo hay conexiones de eventos, y las globales se
+	  pueden desconectar todas con Renderer.cleanup() — menú cerrado → nada
+	  corriendo.
+	- Los tweens de respuesta (toggle) nunca pasan de 400 ms.
+]]
+
+local Styles = plv_import("src/ui/Styles.luau")
+local Identity = plv_import("src/core/Identity.luau")
+
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local FONT = Enum.Font[Styles.text.font]
+local FONT_BOLD = Enum.Font[Styles.text.fontBold]
+
+local Renderer = {}
+Renderer.Styles = Styles
+
+local MB1 = Enum.UserInputType.MouseButton1
+local TOUCH = Enum.UserInputType.Touch
+local MOUSEMOVE = Enum.UserInputType.MouseMovement
+
+------------------------------------------------------------- primitives
+
+-- (la baldosa/monograma vive más abajo: usa c3/mk/tag/corner y Lua resuelve
+-- los upvalues léxicos solo hacia adelante)
+
+--- "10B981" → Color3. El renderer convierte; los datos viven como hex para
+--- que serializar no sea un problema.
+local function c3(hex)
+	hex = tostring(hex):gsub("#", "")
+	return Color3.fromRGB(
+		tonumber(hex:sub(1, 2), 16) or 0,
+		tonumber(hex:sub(3, 4), 16) or 0,
+		tonumber(hex:sub(5, 6), 16) or 0
+	)
+end
+Renderer.c3 = c3
+
+--- Toda instancia conocida por el sistema lleva su ruta.
+local function tag(inst, path)
+	inst:SetAttribute("plv_path", path)
+	return inst
+end
+Renderer.tag = tag
+
+local function mk(class, props)
+	local inst = Instance.new(class)
+	for k, v in pairs(props) do
+		inst[k] = v
+	end
+	return inst
+end
+
+local function corner(parent, r)
+	local u = Instance.new("UICorner")
+	u.CornerRadius = UDim.new(0, r or Styles.metrics.radius)
+	u.Parent = parent
+	return u
+end
+Renderer.corner = corner
+
+local function edge(parent)
+	local u = Instance.new("UIStroke")
+	u.Color = c3(Styles.colors.line)
+	u.Thickness = 1
+	u.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	u.Parent = parent
+	return u
+end
+Renderer.edge = edge
+
+--- Mosaico con la inicial del módulo. Deliberadamente SIN emojis: en
+--- ejecutores el fallback de fuentes es una lotería; una inicial bold en
+--- tile redondeado se ve intencional siempre. El módulo puede declarar
+--- `icon = "K"` para forzar la letra.
+function Renderer.tile(parent, path, letter, size)
+	size = size or 34
+	local tile = tag(mk("Frame", {
+		BackgroundColor3 = c3(Styles.colors.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(size, size),
+	}), path)
+	corner(tile, math.max(6, math.floor(size * 0.28)))
+	local l = tag(mk("TextLabel", {
+		BackgroundTransparency = 1,
+		Font = FONT_BOLD,
+		Text = tostring(letter):sub(1, 2):upper(),
+		TextSize = math.floor(size * 0.46),
+		TextColor3 = c3(Styles.colors.ash),
+		Size = UDim2.new(1, 0, 1, 0),
+	}), path .. "/letra")
+	l.Parent = tile
+	tile.Parent = parent
+	return tile, l
+end
+
+--- "Sensación": hover y presión con tweens cortos (80 ms). Todo event-driven,
+--- cero loops — corre solo mientras el menú está abierto y encima nadie lo
+--- mira cerrado.
+function Renderer.juice(btn, opts)
+	opts = opts or {}
+	local rest = opts.rest and c3(opts.rest) or nil
+	local hoverBg = c3(opts.hover or Styles.colors.line)
+	if rest then
+		btn.MouseEnter:Connect(function()
+			TweenService:Create(btn, TweenInfo.new(0.08), {BackgroundColor3 = hoverBg}):Play()
+		end)
+		btn.MouseLeave:Connect(function()
+			TweenService:Create(btn, TweenInfo.new(0.08), {BackgroundColor3 = rest}):Play()
+		end)
+	end
+	if opts.press ~= false then
+		btn.InputBegan:Connect(function(io)
+			if io.UserInputType == MB1 or io.UserInputType == TOUCH then
+				TweenService:Create(btn, TweenInfo.new(0.06), {BackgroundTransparency = 0.4}):Play()
+			end
+		end)
+		btn.InputEnded:Connect(function(io)
+			if io.UserInputType == MB1 or io.UserInputType == TOUCH then
+				TweenService:Create(btn, TweenInfo.new(0.12), {BackgroundTransparency = 0}):Play()
+			end
+		end)
+	end
+end
+
+--- TextLabel con los defaults del sistema.
+function Renderer.label(parent, path, str, opts)	opts = opts or {}
+	local l = tag(mk("TextLabel", {
+		BackgroundTransparency = 1,
+		Font = opts.bold and FONT_BOLD or FONT,
+		Text = str,
+		TextColor3 = c3(opts.color or Styles.colors.bone),
+		TextSize = opts.size or Styles.text.size,
+		TextXAlignment = opts.align or Enum.TextXAlignment.Left,
+		TextTruncate = opts.truncate and Enum.TextTruncate.AtEnd or Enum.TextTruncate.None,
+	}), path)
+	if opts.size2d then
+		l.Size = opts.size2d
+	end
+	if opts.pos then
+		l.Position = opts.pos
+	end
+	if opts.wrap then
+		l.TextWrapped = true
+		l.AutomaticSize = Enum.AutomaticSize.Y
+		l.Size = opts.size2d or UDim2.new(1, 0, 0, 0)
+	end
+	l.Parent = parent
+	return l
+end
+
+------------------------------------------------------------- conexiones
+
+-- Las conexiones a servicios globales (UserInputService) sobrevivirían a un
+-- gui:Destroy(). Acá se registran todas para que Renderer.cleanup() deje
+-- CERO cosas corriendo. Las creadas con collectable además se desconectan
+-- cuando su dueño se destruye (reconstrucciones de página, etc).
+local globalConns = {}
+
+function Renderer.connect(signal, fn)
+	local conn = signal:Connect(fn)
+	table.insert(globalConns, conn)
+	return conn
+end
+
+function Renderer.collectable(owner, signal, fn)
+	local conn = signal:Connect(fn)
+	table.insert(globalConns, conn)
+	owner.Destroying:Connect(function()
+		conn:Disconnect()
+	end)
+	return conn
+end
+
+function Renderer.cleanup()
+	for _, conn in ipairs(globalConns) do
+		pcall(function()
+			conn:Disconnect()
+		end)
+	end
+	globalConns = {}
+end
+
+--- Arrastrar `target` agarrando de `handle`.
+function Renderer.draggable(handle, target)
+	local dragging = false
+	local startPos, origin
+
+	handle.InputBegan:Connect(function(io)
+		if io.UserInputType == MB1 or io.UserInputType == TOUCH then
+			dragging = true
+			startPos = io.Position
+			origin = target.Position
+		end
+	end)
+
+	Renderer.connect(UserInputService.InputChanged, function(io)
+		if not dragging then
+			return
+		end
+		if io.UserInputType ~= MOUSEMOVE and io.UserInputType ~= TOUCH then
+			return
+		end
+		local d = io.Position - startPos
+		target.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
+	end)
+
+	Renderer.connect(UserInputService.InputEnded, function(io)
+		if io.UserInputType == MB1 or io.UserInputType == TOUCH then
+			dragging = false
+		end
+	end)
+end
+
+------------------------------------------------------------- toggle
+
+--- toggle → track, knob, label
+function Renderer.toggle(parent, path, node, get, set)
+	local H = Styles.metrics.controlHeight
+	local row = tag(mk("TextButton", {
+		BackgroundTransparency = 1,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, H),
+	}), path)
+	row.Parent = parent
+
+	local label = Renderer.label(row, path .. "/label", node.label or node.id, {
+		size2d = UDim2.new(1, -52, 1, 0),
+		truncate = true,
+	})
+
+	local track = tag(mk("Frame", {
+		BackgroundColor3 = c3(Styles.colors.line),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(40, 22),
+		Position = UDim2.new(1, -40, 0.5, -11),
+	}), path .. "/track")
+	corner(track, 11)
+	track.Parent = row
+
+	local knob = tag(mk("Frame", {
+		BackgroundColor3 = c3(Styles.colors.bone),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(16, 16),
+		Position = UDim2.new(0, 3, 0.5, -8),
+	}), path .. "/knob")
+	corner(knob, 8)
+	knob.Parent = track
+
+	local lastTween = nil
+	local function render(on)
+		track.BackgroundColor3 = c3(on and Styles.colors.accent or Styles.colors.line)
+		local target = on and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+		-- respuesta corta (<400ms), nunca dos por el mismo motivo
+		if lastTween then
+			lastTween:Cancel()
+		end
+		lastTween = TweenService:Create(knob, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Position = target})
+		lastTween:Play()
+	end
+
+	row.Activated:Connect(function()
+		local v = not get()
+		set(v)
+		render(v)
+	end)
+
+	render(get())
+	return {instance = row, refresh = function()
+		render(get())
+	end}
+end
+
+------------------------------------------------------------- slider
+
+--- slider → track, fill, knob, label, value
+--- El número se escribe directo: los valores numéricos nunca se interpolan.
+function Renderer.slider(parent, path, node, get, set)
+	local min, max = node.min, node.max
+	local step = node.step or 1
+
+	local row = tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, Styles.metrics.sliderHeight),
+	}), path)
+	row.Parent = parent
+
+	Renderer.label(row, path .. "/label", node.label or node.id, {
+		size2d = UDim2.new(1, -64, 0, 20),
+		truncate = true,
+	})
+	local value = Renderer.label(row, path .. "/value", "", {
+		color = Styles.colors.ash,
+		size2d = UDim2.new(0, 60, 0, 20),
+		pos = UDim2.new(1, -60, 0, 0),
+		align = Enum.TextXAlignment.Right,
+	})
+
+	local track = tag(mk("Frame", {
+		BackgroundColor3 = c3(Styles.colors.line),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 5),
+		Position = UDim2.new(0, 0, 0, 36),
+	}), path .. "/track")
+	corner(track, 3)
+	track.Parent = row
+
+	local fill = tag(mk("Frame", {
+		BackgroundColor3 = c3(Styles.colors.accent),
+		BorderSizePixel = 0,
+		Size = UDim2.new(0, 0, 1, 0),
+	}), path .. "/fill")
+	corner(fill, 3)
+	fill.Parent = track
+
+	local knob = tag(mk("Frame", {
+		BackgroundColor3 = c3(Styles.colors.bone),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(14, 14),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0, 0, 0.5, 0),
+	}), path .. "/knob")
+	corner(knob, 7)
+	knob.Parent = track
+
+	-- Hitbox invisible encima: la fill y el knob son solo visuales.
+	local hit = mk("TextButton", {
+		BackgroundTransparency = 1,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, 26),
+		Position = UDim2.new(0, 0, 0, 26),
+		ZIndex = 3,
+	})
+	hit.Parent = row
+
+	local function render(v)
+		local pct = (v - min) / math.max(max - min, 1e-9)
+		fill.Size = UDim2.new(pct, 0, 1, 0)
+		knob.Position = UDim2.new(pct, 0, 0.5, 0)
+		value.Text = tostring(v)
+	end
+
+	local function fromX(x)
+		local w = track.AbsoluteSize.X
+		local pct = math.clamp((x - track.AbsolutePosition.X) / math.max(w, 1), 0, 1)
+		local raw = min + (max - min) * pct
+		local stepped = min + math.floor((raw - min) / step + 0.5) * step
+		return math.clamp(stepped, min, max)
+	end
+
+	local function commit(v)
+		if v ~= get() then
+			set(v)
+		end
+		render(v)
+	end
+
+	-- el knob "agrande" al agarrarlo: feedback táctil sin loops
+	local function knobSize(px)
+		TweenService:Create(knob, TweenInfo.new(0.1, Enum.EasingStyle.Quad), {Size = UDim2.fromOffset(px, px)}):Play()
+	end
+
+	local dragging = false
+	hit.InputBegan:Connect(function(io)
+		if io.UserInputType == MB1 or io.UserInputType == TOUCH then
+			dragging = true
+			knobSize(18)
+			commit(fromX(io.Position.X))
+		end
+	end)
+	Renderer.collectable(row, UserInputService.InputChanged, function(io)
+		if dragging and (io.UserInputType == MOUSEMOVE or io.UserInputType == TOUCH) then
+			commit(fromX(io.Position.X))
+		end
+	end)
+	Renderer.collectable(row, UserInputService.InputEnded, function(io)
+		if io.UserInputType == MB1 or io.UserInputType == TOUCH then
+			dragging = false
+			knobSize(14)
+		end
+	end)
+
+	render(get())
+	return {instance = row}
+end
+
+------------------------------------------------------------- range
+
+--- range → dos knobs sobre el mismo track; get()/set() con {low, high}.
+function Renderer.range(parent, path, node, get, set)
+	local min, max = node.min, node.max
+	local step = node.step or 1
+
+	local row = tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, Styles.metrics.sliderHeight),
+	}), path)
+	row.Parent = parent
+
+	Renderer.label(row, path .. "/label", node.label or node.id, {
+		size2d = UDim2.new(1, -100, 0, 20),
+		truncate = true,
+	})
+	local value = Renderer.label(row, path .. "/value", "", {
+		color = Styles.colors.ash,
+		size2d = UDim2.new(0, 96, 0, 20),
+		pos = UDim2.new(1, -96, 0, 0),
+		align = Enum.TextXAlignment.Right,
+	})
+
+	local track = tag(mk("Frame", {
+		BackgroundColor3 = c3(Styles.colors.line),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 5),
+		Position = UDim2.new(0, 0, 0, 36),
+	}), path .. "/track")
+	corner(track, 3)
+	track.Parent = row
+
+	local fill = tag(mk("Frame", {
+		BackgroundColor3 = c3(Styles.colors.accent),
+		BorderSizePixel = 0,
+	}), path .. "/fill")
+	corner(fill, 3)
+	fill.Parent = track
+
+	local knobLow = tag(mk("Frame", {
+		BackgroundColor3 = c3(Styles.colors.bone),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(14, 14),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+	}), path .. "/knoblow")
+	corner(knobLow, 7)
+	knobLow.Parent = track
+
+	local knobHigh = tag(mk("Frame", {
+		BackgroundColor3 = c3(Styles.colors.bone),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(14, 14),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+	}), path .. "/knobhigh")
+	corner(knobHigh, 7)
+	knobHigh.Parent = track
+
+	local hit = mk("TextButton", {
+		BackgroundTransparency = 1,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, 26),
+		Position = UDim2.new(0, 0, 0, 26),
+		ZIndex = 3,
+	})
+	hit.Parent = row
+
+	local function pctOf(v)
+		return (v - min) / math.max(max - min, 1e-9)
+	end
+
+	local function render(pair)
+		local lo, hi = pair[1], pair[2]
+		local p1, p2 = pctOf(lo), pctOf(hi)
+		fill.Position = UDim2.new(p1, 0, 0, 0)
+		fill.Size = UDim2.new(p2 - p1, 0, 1, 0)
+		knobLow.Position = UDim2.new(p1, 0, 0.5, 0)
+		knobHigh.Position = UDim2.new(p2, 0, 0.5, 0)
+		value.Text = tostring(lo) .. " – " .. tostring(hi)
+	end
+
+	local function fromX(x)
+		local w = track.AbsoluteSize.X
+		local pct = math.clamp((x - track.AbsolutePosition.X) / math.max(w, 1), 0, 1)
+		local raw = min + (max - min) * pct
+		local stepped = min + math.floor((raw - min) / step + 0.5) * step
+		return math.clamp(stepped, min, max)
+	end
+
+	-- El drag agarra el knob más cercano. low nunca pasa de high y viceversa.
+	local dragSide = nil
+	local function press(io)
+		local v = fromX(io.Position.X)
+		local pair = get()
+		if math.abs(v - pair[1]) <= math.abs(v - pair[2]) then
+			dragSide = 1
+		else
+			dragSide = 2
+		end
+		local lo, hi = pair[1], pair[2]
+		if dragSide == 1 then
+			lo = math.min(v, hi)
+		else
+			hi = math.max(v, lo)
+		end
+		set({lo, hi})
+		render({lo, hi})
+	end
+
+	hit.InputBegan:Connect(function(io)
+		if io.UserInputType == MB1 or io.UserInputType == TOUCH then
+			press(io)
+		end
+	end)
+	Renderer.collectable(row, UserInputService.InputChanged, function(io)
+		if dragSide and (io.UserInputType == MOUSEMOVE or io.UserInputType == TOUCH) then
+			press(io)
+		end
+	end)
+	Renderer.collectable(row, UserInputService.InputEnded, function(io)
+		if io.UserInputType == MB1 or io.UserInputType == TOUCH then
+			dragSide = nil
+		end
+	end)
+
+	render(get())
+	return {instance = row}
+end
+
+------------------------------------------------------------- dropdown
+
+--- dropdown → label + botón + lista de opciones.
+function Renderer.dropdown(parent, path, node, get, set)
+	local wrap = tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, Styles.metrics.controlHeight),
+		AutomaticSize = Enum.AutomaticSize.Y,
+	}), path)
+	local wrapLayout = Instance.new("UIListLayout")
+	wrapLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	wrapLayout.Padding = UDim.new(0, 4)
+	wrapLayout.Parent = wrap
+
+	local head = mk("Frame", {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, Styles.metrics.controlHeight)})
+	head.LayoutOrder = 1
+
+	Renderer.label(head, path .. "/label", node.label or node.id, {
+		size2d = UDim2.new(1, -160, 1, 0),
+		truncate = true,
+	})
+
+	local current = node.default or (node.options and node.options[1]) or ""
+	local btn = tag(mk("TextButton", {
+		BackgroundColor3 = c3(Styles.colors.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.new(0, 160, 0, 26),
+		Position = UDim2.new(1, -160, 0.5, -13),
+		Font = FONT,
+		TextSize = Styles.text.size,
+		TextColor3 = c3(Styles.colors.bone),
+		Text = "",
+	}), path .. "/button")
+	corner(btn)
+	edge(btn)
+	Renderer.juice(btn, {rest = Styles.colors.raised, hover = Styles.colors.line})
+	btn.Parent = head
+
+	local btnText = Renderer.label(btn, path .. "/value", tostring(get() or current), {
+		size2d = UDim2.new(1, -24, 1, 0),
+		pos = UDim2.new(0, 10, 0, 0),
+		truncate = true,
+	})
+	Renderer.label(btn, path .. "/arrow", "▾", {
+		color = Styles.colors.ash,
+		size2d = UDim2.new(0, 18, 1, 0),
+		pos = UDim2.new(1, -20, 0, 0),
+		align = Enum.TextXAlignment.Center,
+	})
+	head.Parent = wrap
+
+	-- La lista de opciones empuja el layout al abrirse (no flota sobre nada).
+	local list = tag(mk("Frame", {
+		BackgroundColor3 = c3(Styles.colors.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, #node.options * 28),
+		Visible = false,
+	}), path .. "/options")
+	list.LayoutOrder = 2
+	corner(list, 4)
+	edge(list)
+	local listLayout = Instance.new("UIListLayout")
+	listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	listLayout.Parent = list
+
+	for i, opt in ipairs(node.options) do
+		local ob = mk("TextButton", {
+			BackgroundTransparency = 1,
+			Size = UDim2.new(1, 0, 0, 28),
+			Font = FONT,
+			TextSize = Styles.text.size,
+			TextColor3 = c3(Styles.colors.ash),
+			Text = opt,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			LayoutOrder = i,
+		})
+		local pad = Instance.new("UIPadding")
+		pad.PaddingLeft = UDim.new(0, 10)
+		pad.Parent = ob
+		ob.MouseEnter:Connect(function()
+			ob.TextColor3 = c3(Styles.colors.bone)
+		end)
+		ob.MouseLeave:Connect(function()
+			ob.TextColor3 = c3(Styles.colors.ash)
+		end)
+		ob.Activated:Connect(function()
+			set(opt)
+			btnText.Text = opt
+			list.Visible = false
+		end)
+		ob.Parent = list
+	end
+
+	btn.Activated:Connect(function()
+		list.Visible = not list.Visible
+	end)
+
+	wrap.Parent = parent
+	btnText.Text = tostring(get())
+	return {instance = wrap}
+end
+
+------------------------------------------------------------- color
+
+--- color → muestra + ciclo por los anclajes curados (la rueda de armonía
+--- completa llega con Harmony; acá nunca se sale de la paleta).
+function Renderer.color(parent, path, node, get, set)
+	local H = Styles.metrics.controlHeight
+	local row = tag(mk("TextButton", {
+		BackgroundTransparency = 1,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, H),
+	}), path)
+	row.Parent = parent
+
+	Renderer.label(row, path .. "/label", node.label or node.id, {
+		size2d = UDim2.new(1, -150, 1, 0),
+		truncate = true,
+	})
+
+	local name = Renderer.label(row, path .. "/value", "", {
+		color = Styles.colors.ash,
+		size2d = UDim2.new(0, 110, 1, 0),
+		pos = UDim2.new(1, -134, 0, 0),
+		align = Enum.TextXAlignment.Right,
+	})
+
+	local swatch = tag(mk("Frame", {
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(20, 20),
+		Position = UDim2.new(1, -20, 0.5, -10),
+	}), path .. "/swatch")
+	corner(swatch, 6)
+	swatch.Parent = row
+
+	local function indexOf(hex)
+		for i, a in ipairs(Styles.accents) do
+			if a.hex == hex then
+				return i
+			end
+		end
+		return 0
+	end
+
+	local function render(hex)
+		local i = indexOf(hex)
+		local anchor = Styles.accents[i] or Styles.accents[1]
+		swatch.BackgroundColor3 = c3(anchor.hex)
+		name.Text = anchor.name
+	end
+
+	row.Activated:Connect(function()
+		local i = indexOf(get())
+		local next = Styles.accents[(i % #Styles.accents) + 1]
+		set(next.hex)
+		render(next.hex)
+	end)
+
+	render(get() or Styles.accents[1].hex)
+	if not get() then
+		set(Styles.accents[1].hex)
+	end
+	return {instance = row}
+end
+
+------------------------------------------------------------- bind
+
+--- bind → captura la próxima tecla. Esc cancela.
+function Renderer.bind(parent, path, node, get, set)
+	local H = Styles.metrics.controlHeight
+	local row = tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, H),
+	}), path)
+	row.Parent = parent
+
+	Renderer.label(row, path .. "/label", node.label or node.id, {
+		size2d = UDim2.new(1, -130, 1, 0),
+		truncate = true,
+	})
+
+	local btn = tag(mk("TextButton", {
+		BackgroundColor3 = c3(Styles.colors.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.new(0, 130, 0, 26),
+		Position = UDim2.new(1, -130, 0.5, -13),
+		Font = FONT,
+		TextSize = Styles.text.size,
+		TextColor3 = c3(Styles.colors.ash),
+	}), path .. "/button")
+	corner(btn)
+	edge(btn)
+	Renderer.juice(btn, {rest = Styles.colors.raised, hover = Styles.colors.line})
+	btn.Parent = row
+
+	local capturing = false
+	local function render()
+		btn.Text = capturing and "Presioná una tecla…" or (get() or "Sin tecla")
+	end
+
+	btn.Activated:Connect(function()
+		capturing = true
+		render()
+	end)
+
+	Renderer.collectable(row, UserInputService.InputBegan, function(io)
+		if not capturing or io.UserInputType ~= Enum.UserInputType.Keyboard then
+			return
+		end
+		if io.KeyCode == Enum.KeyCode.Escape then
+			capturing = false
+			render()
+			return
+		end
+		set(io.KeyCode.Name)
+		capturing = false
+		render()
+	end)
+
+	render()
+	return {instance = row}
+end
+
+------------------------------------------------------------- text
+
+--- text → TextBox editable; confirma con Enter.
+function Renderer.text(parent, path, node, get, set)
+	local H = Styles.metrics.controlHeight
+	local row = tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, H),
+	}), path)
+	row.Parent = parent
+
+	Renderer.label(row, path .. "/label", node.label or node.id, {
+		size2d = UDim2.new(1, -160, 1, 0),
+		truncate = true,
+	})
+
+	local box = tag(mk("TextBox", {
+		BackgroundColor3 = c3(Styles.colors.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.new(0, 160, 0, 26),
+		Position = UDim2.new(1, -160, 0.5, -13),
+		Font = FONT,
+		TextSize = Styles.text.size,
+		TextColor3 = c3(Styles.colors.bone),
+		PlaceholderColor3 = c3(Styles.colors.ash),
+		PlaceholderText = node.placeholder or "…",
+		Text = tostring(get() or ""),
+		ClearTextOnFocus = false,
+	}), path .. "/input")
+	corner(box, 4)
+	edge(box)
+	box.Parent = row
+
+	box.FocusLost:Connect(function(enterPressed)
+		if enterPressed then
+			set(box.Text)
+		end
+	end)
+
+	return {instance = row}
+end
+
+------------------------------------------------------------- button / note / separator / group
+
+--- button → ejecuta node.onPress().
+function Renderer.button(parent, path, node)
+	local btn = tag(mk("TextButton", {
+		BackgroundColor3 = c3(Styles.colors.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, Styles.metrics.controlHeight),
+		Font = FONT_BOLD,
+		TextSize = Styles.text.size,
+		TextColor3 = c3(Styles.colors.bone),
+		Text = node.label or node.id,
+	}), path)
+	corner(btn)
+	edge(btn)
+	Renderer.juice(btn, {rest = Styles.colors.raised, hover = Styles.colors.line})
+	btn.Parent = parent
+
+	btn.Activated:Connect(function()
+		if node.onPress then
+			local ok, err = pcall(node.onPress)
+			if not ok then
+				warn("[PolloV2] botón " .. path .. ": " .. tostring(err))
+			end
+		end
+	end)
+
+	return {instance = btn}
+end
+
+--- note → texto dim, envuelto.
+function Renderer.note(parent, path, node)
+	local l = Renderer.label(parent, path, node.text or node.label or "", {
+		color = Styles.colors.ash,
+		size = Styles.text.dim,
+		wrap = true,
+		size2d = UDim2.new(1, 0, 0, 0),
+	})
+	return {instance = l}
+end
+
+--- separator → una línea.
+function Renderer.separator(parent, path)
+	local wrap = tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 9),
+	}), path)
+	local line = tag(mk("Frame", {
+		BackgroundColor3 = c3(Styles.colors.line),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 1),
+		Position = UDim2.new(0, 0, 0, 4),
+	}), path .. "/line")
+	line.Parent = wrap
+	wrap.Parent = parent
+	return {instance = wrap}
+end
+
+--- group/row → contenedor con hijos.
+function Renderer.group(parent, path, node, ctx)
+	local wrap = tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+	}), path)
+	local layout = Instance.new("UIListLayout")
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Padding = UDim.new(0, 4)
+	layout.Parent = wrap
+
+	if node.label then
+		local head = Renderer.label(wrap, path .. "/header", node.label, {
+			color = Styles.colors.ash,
+			size = Styles.text.small,
+			bold = true,
+			size2d = UDim2.new(1, 0, 0, 18),
+		})
+		head.LayoutOrder = 0
+	end
+
+	for i, child in ipairs(node.children or {}) do
+		local api = Renderer.node(wrap, Identity.build(path, child.id), child, ctx)
+		if api and api.instance then
+			api.instance.LayoutOrder = i
+		end
+	end
+
+	wrap.Parent = parent
+	return {instance = wrap}
+end
+
+------------------------------------------------------------- dispatcher
+
+local BUILDERS = {
+	toggle = Renderer.toggle,
+	slider = Renderer.slider,
+	range = Renderer.range,
+	dropdown = Renderer.dropdown,
+	color = Renderer.color,
+	bind = Renderer.bind,
+	text = Renderer.text,
+}
+
+--- Punto de entrada: un nodo del spec → instancias.
+--- ctx = {host = , mod = } — el renderer nunca toca el estado directamente:
+--- lee/escribe a través del host (que dispara onChange del módulo).
+function Renderer.node(parent, path, node, ctx)
+	assert(type(node) == "table" and type(node.id) == "string" and node.id ~= "",
+		"Renderer: nodo sin id en " .. tostring(path))
+	assert(type(node.kind) == "string", "Renderer: nodo sin kind en " .. path)
+
+	if node.kind == "group" or node.kind == "row" then
+		return Renderer.group(parent, path, node, ctx)
+	elseif node.kind == "button" then
+		assert(type(node.onPress) == "function", "Renderer: button sin onPress en " .. path)
+		return Renderer.button(parent, path, node)
+	elseif node.kind == "note" then
+		return Renderer.note(parent, path, node)
+	elseif node.kind == "separator" then
+		return Renderer.separator(parent, path)
+	end
+
+	local builder = BUILDERS[node.kind]
+	if not builder then
+		error("Renderer: kind desconocido '" .. tostring(node.kind) .. "' en " .. path)
+	end
+
+	local host, mod = ctx.host, ctx.mod
+	local get = function()
+		return host.getValue(mod, node.id)
+	end
+	local set = function(v)
+		host.setValue(mod, node.id, v)
+	end
+
+	return builder(parent, path, node, get, set)
+end
+
+return Renderer
+]=]
+
+__src["src/ui/Styles.luau"] = [=[
+--[[
+	Styles.luau — estilos de fábrica del PASO 1.
+
+	Esto es deliberadamente temporal: en el paso 2 (Theme + Resolve) ningún
+	componente va a leer de acá, todo va a pasar por la cadena de resolución
+	por rol. Mientras tanto, es el ÚNICO lugar del renderer donde viven los
+	colores y las métricas — si hay un color escrito a mano en otro lado,
+	está mal.
+
+	Los valores son los tokens curados de docs/pollov2/idea.md. El gate
+	tools/check_palette.py bloquea blancos puros, negros puros y primarios.
+
+	Este módulo es Lua puro (fuentes como strings, no Enums): no toca Roblox.
+]]
+
+local Styles = {}
+
+-- Neutros curados (idea.md). Nunca #FFFFFF ni #000000.
+Styles.colors = {
+	void = "0B0B0C", -- fondo. Negro con un pelo de azul
+	panel = "141416", -- superficie del panel
+	raised = "1C1C1F", -- hover y selección
+	line = "2A2A2E", -- bordes y separadores
+	bone = "EDEDEF", -- texto. Hueso, no blanco
+	ash = "8A8A93", -- etiquetas y unidades
+	accent = "10B981", -- esmeralda, el de fábrica
+	accentDim = "0E5C43",
+	danger = "E11D48", -- rubí (semántico)
+	success = "10B981",
+}
+
+-- Anclajes de acento, en el orden de la rueda de armonía. El kind `color`
+-- del paso 1 cicla por acá; en pasos posteriores esto lo agarra Harmony.
+Styles.accents = {
+	{name = "Esmeralda", hex = "10B981"},
+	{name = "Jade", hex = "059669"},
+	{name = "Turquesa", hex = "14B8A6"},
+	{name = "Cobalto", hex = "2563EB"},
+	{name = "Zafiro", hex = "3B82F6"},
+	{name = "Orquídea", hex = "A855F7"},
+	{name = "Coral", hex = "FB7185"},
+	{name = "Rubí", hex = "E11D48"},
+	{name = "Ámbar", hex = "F59E0B"},
+	{name = "Cobre", hex = "EA7C47"},
+}
+
+-- Métrica del sistema. Tamaños escritos a mano en otro archivo = bug.
+Styles.metrics = {
+	-- riel principal: compacto, fijo, siempre cabe a la izquierda
+	railWidth = 232,
+	railHeightScale = 0.82, -- del alto del viewport
+	railMaxHeight = 680,
+	railMinHeight = 360,
+	-- ventanas flotantes (categorías, buscador, pegatinas): densas,
+	-- infinitas, arrastrables a cualquier lado
+	windowWidth = 264,
+	windowMaxHeight = 470,
+	windowHeaderHeight = 32,
+	cascadeStep = 24,
+	-- controles
+	radius = 8,
+	rowHeight = 36,
+	controlHeight = 34,
+	sliderHeight = 54,
+	padding = 10,
+	dockSize = 44,
+	-- pegatinas: tarjeta compacta (etiqueta chica + valor grande)
+	stickerWidth = 122,
+	stickerHeight = 48,
+}
+
+Styles.text = {
+	size = 14,
+	dim = 13,
+	small = 11,
+	title = 17,
+	font = "Gotham",
+	fontBold = "GothamBold",
+}
+
+return Styles
+]=]
+
+__src["src/ui/Widgets.luau"] = [=[
+--[[
+	Widgets.luau — pegatinas: tarjetas chiquitas que se clavan en cualquier
+	lado de la pantalla y viven por fuera del panel.
+
+	Tarjeta: etiqueta en versalita (ash) arriba, valor grande (bone) abajo,
+	barra de acento a la izquierda. Arrastrables con el mismo patrón del dock
+	(tap vs drag).
+
+	Reglas de vida:
+	- nada corre si la pegatina no está visible: los loops nacen con setVisible(true)
+	  y mueren con setVisible(false) o con el shutdown;
+	- las de estado (Módulos activos) no tienen loop: se actualizan por evento;
+	- ninguna toca el juego más que para LEER (posición usa el character).
+]]
+
+local Renderer = plv_import("src/ui/Renderer.luau")
+local Styles = plv_import("src/ui/Styles.luau")
+
+local RunService = game:GetService("RunService")
+
+local c3 = Renderer.c3
+local mk = function(class, props)
+	local inst = Instance.new(class)
+	for k, v in pairs(props) do
+		inst[k] = v
+	end
+	return inst
+end
+
+local DIAS = {Mon = "lun", Tue = "mar", Wed = "mié", Thu = "jue", Fri = "vie", Sat = "sáb", Sun = "dom"}
+local MESES = {Jan = "ene", Feb = "feb", Mar = "mar", Apr = "abr", May = "may", Jun = "jun", Jul = "jul", Aug = "ago", Sep = "sep", Oct = "oct", Nov = "nov", Dec = "dic"}
+
+local Widgets = {}
+Widgets.__index = Widgets
+
+------------------------------------------------ fabricante genérico
+
+--- Esqueleto compartido: tarjeta + etiqueta + valor + drag + ciclo de vida.
+--- build(gui, path) recibe defs con refread(): (texto del valor) y
+--- opcionalmente interval (segundos) o mode="frames" (fps).
+local function sticker(gui, path, def)
+	local C = Styles.colors
+	local M = Styles.metrics
+
+	local H = def.height or M.stickerHeight
+	local frame = Renderer.tag(mk("Frame", {
+		Name = "Sticker_" .. def.id,
+		BackgroundColor3 = c3(C.panel),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(def.width or M.stickerWidth, H),
+		Position = UDim2.new(0, (def.x or 70), 0, (def.y or 16)),
+		Visible = false,
+	}), "widget/" .. def.id)
+	Renderer.corner(frame, 10)
+	Renderer.edge(frame)
+	frame.Parent = gui
+
+	-- barra de acento
+	local bar = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.accent),
+		BorderSizePixel = 0,
+		Size = UDim2.new(0, 3, 1, -16),
+		Position = UDim2.new(0, 0, 0, 8),
+	}), "widget/" .. def.id .. "/barra")
+	Renderer.corner(bar, 2)
+	bar.Parent = frame
+
+	Renderer.label(frame, "widget/" .. def.id .. "/etiqueta", (def.title):upper(), {
+		color = C.ash,
+		size = 9,
+		bold = true,
+		size2d = UDim2.new(1, -20, 0, 12),
+		pos = UDim2.new(0, 12, 0, 7),
+		truncate = true,
+	})
+	local valueY = 19
+	local valor = Renderer.label(frame, "widget/" .. def.id .. "/valor", "—", {
+		bold = true,
+		size = def.valueSize or 15,
+		size2d = UDim2.new(1, -20, 0, def.sub and 18 or 22),
+		pos = UDim2.new(0, 12, 0, valueY),
+		truncate = true,
+	})
+
+	-- segunda línea opcional (ej. reloj: día y fecha)
+	local sub = nil
+	if def.sub then
+		sub = Renderer.label(frame, "widget/" .. def.id .. "/sub", "", {
+			color = C.ash,
+			size = 10,
+			size2d = UDim2.new(1, -20, 0, 12),
+			pos = UDim2.new(0, 12, 0, H - 18),
+			truncate = true,
+		})
+	end
+
+	Renderer.draggable(frame, frame)
+
+	local st = {dead = false, conn = nil, thread = nil}
+
+	local function refreshNow()
+		local ok, txt = pcall(def.read)
+		valor.Text = ok and tostring(txt) or "—"
+		if sub and def.sub then
+			local ok2, txt2 = pcall(def.sub)
+			sub.Text = ok2 and tostring(txt2) or ""
+		end
+	end
+
+	local function stopLoop()
+		if st.conn then
+			st.conn:Disconnect()
+			st.conn = nil
+		end
+	end
+
+	function apiSetVisible(v)
+		if frame.Visible == v then
+			return
+		end
+		frame.Visible = v
+		if v then
+			refreshNow()
+			if def.interval and not st.thread then
+				st.thread = task.spawn(function()
+					while frame.Visible and not st.dead do
+						task.wait(def.interval)
+						if frame.Visible and not st.dead then
+							refreshNow()
+						end
+					end
+					st.thread = nil
+				end)
+			elseif def.mode == "frames" and not st.conn then
+				local frames, acc = 0, 0
+				st.conn = RunService.Heartbeat:Connect(function(dt)
+					frames = frames + 1
+					acc = acc + dt
+					if acc >= 0.5 then
+						valor.Text = tostring(math.floor(frames / acc + 0.5))
+						frames, acc = 0, 0
+					end
+				end)
+			end
+		else
+			stopLoop() -- el thread sale solo al próximo wait
+		end
+	end
+
+	local api = {
+		instance = frame,
+		setVisible = apiSetVisible,
+		isVisible = function()
+			return frame.Visible
+		end,
+		toggle = function()
+			apiSetVisible(not frame.Visible)
+		end,
+		refresh = refreshNow, -- para pegatinas por evento, sin loop
+		destroy = function()
+			st.dead = true
+			stopLoop()
+			frame:Destroy()
+		end,
+	}
+	return api
+end
+
+------------------------------------------------ registro
+
+--- read() devuelve el texto del valor. interval: segundos entre refrescos.
+--- mode "event": la refresca el exterior con api.refresh().
+local REGISTRY = {
+	{
+		id = "reloj",
+		title = "Reloj",
+		description = "La hora, el día y am/pm.",
+		interval = 1,
+		x = 70, y = 16,
+		height = 62,
+		valueSize = 19,
+		width = 116,
+		read = function()
+			return os.date("%H:%M")
+		end,
+		sub = function()
+			local raw = os.date("%a %d %b %p")
+			local d, day, mon, p = raw:match("(%a+) (%d+) (%a+) (%a+)")
+			return ("%s %d %s · %s"):format(DIAS[d] or d, tonumber(day) or 0, MESES[mon] or mon, (p or ""):lower())
+		end,
+	},
+	{
+		id = "fecha",
+		title = "Fecha",
+		description = "Día y mes en corto.",
+		interval = 30,
+		x = 200, y = 16,
+		read = function()
+			-- os.date sale en inglés; lo pasamos a español corto
+			local d, day, mon = os.date("%a %d %b"):match("(%a+) (%d+) (%a+)")
+			return ("%s %d %s"):format(DIAS[d] or d, tonumber(day) or 0, MESES[mon] or mon)
+		end,
+	},
+	{
+		id = "fps",
+		title = "FPS",
+		description = "Cuadros por segundo, mientras la pegatina está visible.",
+		mode = "frames",
+		width = 92,
+		x = 330, y = 16,
+		read = function()
+			return "—"
+		end,
+	},
+	{
+		id = "posicion",
+		title = "Posición",
+		description = "Coordenadas del personaje.",
+		interval = 0.25,
+		width = 170,
+		x = 430, y = 16,
+		read = function()
+			local players = game:GetService("Players")
+			local p = players.LocalPlayer
+			local rootPart = p and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+			if not rootPart then
+				return "—"
+			end
+			local pos = rootPart.Position
+			return string.format("%d, %d, %d", pos.X, pos.Y, pos.Z)
+		end,
+	},
+	{
+		id = "activos",
+		title = "Módulos activos",
+		description = "Cuántos módulos están prendidos.",
+		mode = "event",
+		width = 92,
+		x = 608, y = 16,
+		read = function() end, -- la setea bindHost
+	},
+}
+
+------------------------------------------------ contenedor
+
+function Widgets.new(gui)
+	local self = setmetatable({}, Widgets)
+	self.gui = gui
+	self.live = {}
+	self.defs = REGISTRY
+	return self
+end
+
+function Widgets.list(self)
+	return self.defs
+end
+
+function Widgets.getApi(self, id)
+	local api = self.live[id]
+	if not api then
+		local def
+		for _, d in ipairs(self.defs) do
+			if d.id == id then
+				def = d
+				break
+			end
+		end
+		if not def then
+			return nil
+		end
+		local built = def.build and def.build or sticker
+		api = built(self.gui, "widget/" .. id, def)
+		self.live[id] = api
+	end
+	return api
+end
+
+function Widgets.isVisible(self, id)
+	local api = self.live[id]
+	return api ~= nil and api.isVisible()
+end
+
+function Widgets.toggle(self, id)
+	self:getApi(id).toggle()
+end
+
+--- Conecta la pegatina "activos" con el host: por evento, sin loop.
+function Widgets.bindHost(self, host)
+	local api = self:getApi("activos")
+	if not api then
+		return
+	end
+	self._activosLast = host.activeCount()
+	host.onEnabledChange(function()
+		self._activosLast = host.activeCount()
+		local a = self.live["activos"]
+		if a and a.isVisible() then
+			a.refresh()
+		end
+	end)
+	-- que "read" lea el último número conocido
+	local def
+	for _, d in ipairs(self.defs) do
+		if d.id == "activos" then
+			def = d
+		end
+	end
+	if def then
+		def.read = function()
+			return tostring(self._activosLast or 0)
+		end
+	end
+end
+
+function Widgets.cleanup(self)
+	for _, api in pairs(self.live) do
+		pcall(api.destroy)
+	end
+	self.live = {}
+end
+
+return Widgets
+]=]
+
+
+local __cache = {}
+local __g = (getgenv and getgenv()) or _G
+
+do -- re-ejecutar nunca deja dos menús vivos
+	local prev = rawget(__g, "PolloV2")
+	if type(prev) == "table" and prev.shutdown then
+		pcall(prev.shutdown)
+	end
+end
+
+local function plv_import(path)
+	local m = __cache[path]
+	if m ~= nil then
+		return m
+	end
+	local src = __src[path]
+	assert(src, "PolloV2: falta " .. tostring(path) .. " en el bundle")
+	local fn, err = loadstring(src, "@PolloV2/" .. path)
+	assert(fn, "PolloV2: error compilando " .. path .. ": " .. tostring(err))
+	m = fn()
+	__cache[path] = m
+	return m
+end
+__g.plv_import = plv_import
+
+local __ok, __res = pcall(function()
+	return plv_import("src/Main.luau").start()
+end)
+if __ok then
+	__g.PolloV2 = __res
+else
+	warn("[PolloV2] falló la carga: " .. tostring(__res))
+end
