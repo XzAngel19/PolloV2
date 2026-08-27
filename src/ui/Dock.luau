@@ -8,6 +8,7 @@
 
 local Renderer = plv_import("src/ui/Renderer.luau")
 local Styles = plv_import("src/ui/Styles.luau")
+local Theme = plv_import("src/core/Theme.luau")
 
 local UserInputService = game:GetService("UserInputService")
 
@@ -17,7 +18,7 @@ local Dock = {}
 
 function Dock.new(gui, opts)
 	local M = Styles.metrics
-	local C = Styles.colors
+	local C = Theme.colors
 
 	local btn = Renderer.tag((function()
 		local b = Instance.new("TextButton")

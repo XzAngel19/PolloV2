@@ -134,6 +134,14 @@ function Main.start()
 	end
 	function host.onEnabledChange(fn)
 		table.insert(enabledListeners, fn)
+		return function()
+			for i, f in ipairs(enabledListeners) do
+				if f == fn then
+					table.remove(enabledListeners, i)
+					break
+				end
+			end
+		end
 	end
 	local function fireEnabled(mod)
 		for _, fn in ipairs(enabledListeners) do
@@ -174,18 +182,59 @@ function Main.start()
 
 	local widgets = Widgets.new(gui)
 	widgets:bindHost(host)
-	local panel = Panel.new(gui, host, widgets)
-	local dock = Dock.new(gui, {
-		onToggle = function()
-			panel:setVisible(not panel:isVisible())
-		end,
-	})
+
+	-- La UI es reconstruible: cambiar de tema (o futuro paso 2 completo)
+	-- tira el árbol y lo vuelve a crear. El ESTADO (valores, módulos
+	-- activos, corazón latiente) no se toca.
+	local ui = {panel = nil, dock = nil, detachPanel = nil}
+
+	local function buildUI()
+		for _, ch in ipairs(gui:GetChildren()) do
+			ch:Destroy()
+		end
+		Renderer.cleanup()
+		if ui.detachPanel then
+			pcall(ui.detachPanel)
+			ui.detachPanel = nil
+		end
+		-- pegatinas: destruir y volver a prender las que estaban visibles
+		local openStickers = {}
+		for _, def in ipairs(widgets:list()) do
+			if widgets:isVisible(def.id) then
+				table.insert(openStickers, def.id)
+			end
+		end
+		widgets:cleanup()
+
+		ui.panel = Panel.new(gui, host, widgets)
+		ui.detachPanel = ui.panel.detach
+		ui.dock = Dock.new(gui, {
+			onToggle = function()
+				if ui.panel then
+					ui.panel:setVisible(not ui.panel:isVisible())
+				end
+			end,
+		})
+		for _, id in ipairs(openStickers) do
+			if not widgets:isVisible(id) then
+				widgets:toggle(id)
+			end
+		end
+	end
+
+	local stopTheme = plv_import("src/core/Theme.luau").onChange(buildUI)
+	buildUI()
+
 	local stopInput = Input.start({
 		toggleMenu = function()
-			panel:setVisible(not panel:isVisible())
+			if ui.panel then
+				ui.panel:setVisible(not ui.panel:isVisible())
+			end
 		end,
 		focusSearch = function()
-			panel:focusSearch()
+			if ui.panel then
+				ui.panel:focusSearch()
+			end
 		end,
 	})
 
@@ -202,14 +251,15 @@ function Main.start()
 		pcall(function()
 			plv_import("src/game/World.luau").restore()
 		end)
+		stopTheme()
 		widgets:cleanup()
 		stopInput()
 		Renderer.cleanup()
 		gui:Destroy()
 	end
 
-	print("[PolloV2] listo — panel grande, ventanas flotantes, pegatinas, mundo (Filtros/Cielo).")
-	print("[PolloV2] RightShift/logo: abrir · Ctrl+K: buscar · fila: activa · ···: ventana · Pegatinas: reloj, fecha, FPS, posición, activos.")
+	print("[PolloV2] listo — riel + ventanas por categoría + pegatinas + mundo.")
+	print("[PolloV2] RightShift/logo: abrir · Ctrl+K: buscar · fila: activa · +: opciones en línea · » en el pie del riel: cambiar tema.")
 	if #errors > 0 then
 		warn(("[PolloV2] %d problema(s) de spec rechazados (ver arriba)."):format(#errors))
 	end
@@ -699,6 +749,150 @@ function Spec.collectDefaults(mod)
 end
 
 return Spec
+]=]
+
+__src["src/core/Theme.luau"] = [=[
+--[[
+	Theme.luau — el tema es dato, no código (idea.md).
+
+	Paleta intercambiable: TODO el UI lee colores por nombre (C.raised,
+	C.accent…) y este módulo los resuelve contra el tema activo. Cambiar de
+	tema = cambiar la tabla, no tocar componentes.
+
+	Garantías heredadas de la idea:
+	- La paleta es curada: ni acá entra #FFFFFF, ni #000000, ni un primario.
+	  El gate check_palette.py también vigila ESTE archivo.
+	- El tema lleva solo apariencia. Nunca config de módulos ni keybinds.
+
+	Nota de roadmap: esto es el paso 2 a nivel token (paleta completa de un
+	intercambio). La granularidad por ROL con overrides por path llega con
+	Resolve + inspector (paso 3–4) sin romper esta API: Theme.get("raised")
+	queda como el piso de fábrica de cada rol.
+
+	Temas:
+	- nocturno: el neutro de fábrica (oscuro, esmeralda).
+	- angelico: marfil + dorado. Luz curada, no blanco puro.
+]]
+
+local Styles = plv_import("src/ui/Styles.luau")
+
+local Theme = {}
+
+-- fábrica: el curado oscuro del doc
+local nocturno = {}
+for k, v in pairs(Styles.colors) do
+	nocturno[k] = v
+end
+
+--[[
+	Angelico — luz sin #FFFFFF:
+	  panel  marfil cálido     raised  casi-blanco cremoso (jamás puro)
+	  line   pelo de arena     bone    carbón cálido para texto
+	  ash    gris dorado       accent  ámbar (el oro de la casa)
+]]
+local angelico = {
+	void = "E6E1D5",
+	panel = "F6F4EE",
+	raised = "FDFCF8",
+	line = "D9D2C4",
+	bone = "2E2A23",
+	ash = "7E7567",
+	accent = "F59E0B", -- ámbar: el oro curado
+	accentDim = "B45309",
+	danger = "E11D48",
+	success = "059669",
+}
+
+Theme.palettes = {
+	{key = "angelico", label = "Angélico", tokens = angelico},
+	{key = "nocturno", label = "Nocturno", tokens = nocturno},
+}
+
+local active = Theme.palettes[1]
+local listeners = {}
+
+function Theme.current()
+	return active.key
+end
+
+function Theme.list()
+	local out = {}
+	for _, t in ipairs(Theme.palettes) do
+		table.insert(out, t.key)
+	end
+	return out
+end
+
+function Theme.label(key)
+	for _, t in ipairs(Theme.palettes) do
+		if t.key == key then
+			return t.label
+		end
+	end
+	return key
+end
+
+--- Resuelve un nombre de color contra el tema activo.
+--- Pánico explícito si falta (mejor que un naranja silencioso).
+function Theme.get(token)
+	local v = active.tokens[token]
+	assert(v ~= nil, "Theme: token desconocido '" .. tostring(token) .. "' en tema " .. active.key)
+	return v
+end
+
+--- Proxy para el UI: C.accent == Theme.get("accent") en el tema vigente.
+Theme.colors = setmetatable({}, {
+	__index = function(_, k)
+		return Theme.get(k)
+	end,
+	__newindex = function()
+		error("Theme.colors es de solo lectura — el tema se cambia con Theme.set()", 2)
+	end,
+})
+
+function Theme.set(key)
+	for _, t in ipairs(Theme.palettes) do
+		if t.key == key then
+			if active.key == key then
+				return
+			end
+			active = t
+			for _, fn in ipairs(listeners) do
+				pcall(fn, key)
+			end
+			print("[PolloV2] tema → " .. t.label)
+			return
+		end
+	end
+	error("Theme: tema desconocido '" .. tostring(key) .. "'")
+end
+
+--- Siguiente en la lista (para el ciclador del riel).
+function Theme.next()
+	local i = 1
+	for n, t in ipairs(Theme.palettes) do
+		if t.key == active.key then
+			i = n
+			break
+		end
+	end
+	local nxt = Theme.palettes[(i % #Theme.palettes) + 1]
+	Theme.set(nxt.key)
+end
+
+function Theme.onChange(fn)
+	table.insert(listeners, fn)
+	return function()
+		for i, f in ipairs(listeners) do
+			if f == fn then
+				table.remove(listeners, i)
+				break
+			end
+		end
+	end
+end
+
+return Theme
 ]=]
 
 __src["src/game/Bridge.luau"] = [=[
@@ -1456,6 +1650,7 @@ __src["src/ui/CategoryWindow.luau"] = [=[
 
 local Renderer = plv_import("src/ui/Renderer.luau")
 local Styles = plv_import("src/ui/Styles.luau")
+local Theme = plv_import("src/core/Theme.luau")
 
 local TweenService = game:GetService("TweenService")
 
@@ -1475,7 +1670,7 @@ CategoryWindow.__index = CategoryWindow
 function CategoryWindow.new(gui, opts)
 	local self = setmetatable({}, CategoryWindow)
 	local M = Styles.metrics
-	local C = Styles.colors
+	local C = Theme.colors
 	self.opts = opts
 	self.id = opts.id
 	self.scope = "win:" .. opts.id
@@ -1619,8 +1814,8 @@ function CategoryWindow:focus()
 	self.instance.ZIndex = self._zbase
 	local stroke = self.instance:FindFirstChildOfClass("UIStroke")
 	if stroke then
-		stroke.Color = c3(Styles.colors.accent)
-		TweenService:Create(stroke, TweenInfo.new(0.3), {Color = c3(Styles.colors.line)}):Play()
+		stroke.Color = c3(C.accent)
+		TweenService:Create(stroke, TweenInfo.new(0.3), {Color = c3(C.line)}):Play()
 	end
 end
 
@@ -1645,6 +1840,7 @@ __src["src/ui/Dock.luau"] = [=[
 
 local Renderer = plv_import("src/ui/Renderer.luau")
 local Styles = plv_import("src/ui/Styles.luau")
+local Theme = plv_import("src/core/Theme.luau")
 
 local UserInputService = game:GetService("UserInputService")
 
@@ -1654,7 +1850,7 @@ local Dock = {}
 
 function Dock.new(gui, opts)
 	local M = Styles.metrics
-	local C = Styles.colors
+	local C = Theme.colors
 
 	local btn = Renderer.tag((function()
 		local b = Instance.new("TextButton")
@@ -1748,6 +1944,7 @@ __src["src/ui/Panel.luau"] = [=[
 local Renderer = plv_import("src/ui/Renderer.luau")
 local CategoryWindow = plv_import("src/ui/CategoryWindow.luau")
 local Styles = plv_import("src/ui/Styles.luau")
+local Theme = plv_import("src/core/Theme.luau")
 
 local TweenService = game:GetService("TweenService")
 
@@ -1787,7 +1984,7 @@ function Panel.new(gui, host, widgets)
 	self._cascade = 0
 
 	local M = Styles.metrics
-	local C = Styles.colors
+	local C = Theme.colors
 
 	local vp = gui.AbsoluteSize
 	if vp.Y < 10 then
@@ -1856,11 +2053,12 @@ function Panel.new(gui, host, widgets)
 	search.Parent = rail
 	self.search = search
 
-	-- lista de categorías
+	-- lista de categorías (deja lugar al pie con el selector de tema)
+	local FOOT_H = 38
 	local list = Renderer.tag(mk("ScrollingFrame", {
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Size = UDim2.new(1, -M.padding * 2, 1, -(78 + M.padding + 8)),
+		Size = UDim2.new(1, -M.padding * 2, 1, -(78 + FOOT_H + M.padding + 6)),
 		Position = UDim2.new(0, M.padding, 0, 78),
 		CanvasSize = UDim2.new(0, 0, 0, 0),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -1872,6 +2070,57 @@ function Panel.new(gui, host, widgets)
 	ll.Padding = UDim.new(0, 3)
 	ll.Parent = list
 	list.Parent = rail
+
+	-- pie: selector de tema (carita a carita · click = siguiente)
+	local foot = Renderer.tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, -M.padding * 2, 0, FOOT_H),
+		Position = UDim2.new(0, M.padding, 1, -(FOOT_H + 8)),
+	}), "rail/pie")
+	foot.Parent = rail
+
+	local footLine = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.line),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 1),
+	}), "rail/pie/linea")
+	footLine.Parent = foot
+
+	Renderer.label(foot, "rail/pie/etiqueta", "Tema", {
+		color = C.ash,
+		size = Styles.text.small,
+		size2d = UDim2.new(0, 60, 1, 0),
+	})
+	local themeBtn = Renderer.tag(mk("TextButton", {
+		BackgroundTransparency = 1,
+		Text = "",
+		Size = UDim2.new(1, -60, 1, 0),
+		Position = UDim2.new(0, 60, 0, 0),
+		AutoButtonColor = false,
+	}), "rail/pie/tema")
+	local themeName = Renderer.label(themeBtn, "rail/pie/tema/nombre", Theme.label(Theme.current()), {
+		size = Styles.text.dim,
+		size2d = UDim2.new(1, -20, 1, 0),
+	})
+	Renderer.label(themeBtn, "rail/pie/tema/swap", "›", {
+		color = C.ash,
+		bold = true,
+		size = 16,
+		size2d = UDim2.new(0, 16, 1, 0),
+		pos = UDim2.new(1, -16, 0, 0),
+		align = Enum.TextXAlignment.Center,
+	})
+	themeBtn.Parent = foot
+	themeBtn.MouseEnter:Connect(function()
+		themeName.TextColor3 = c3(C.accent)
+	end)
+	themeBtn.MouseLeave:Connect(function()
+		themeName.TextColor3 = c3(C.bone)
+	end)
+	themeBtn.Activated:Connect(function()
+		Theme.next() -- dispara Theme.onChange → Main reconstruye la UI
+	end)
+	themeName.TextColor3 = c3(C.bone)
 
 	-- poblar: una fila por categoría presente + pegatinas
 	local byCat = {}
@@ -1905,7 +2154,7 @@ function Panel.new(gui, host, widgets)
 		end
 	end)
 
-	host.onEnabledChange(function(mod)
+	self.detach = host.onEnabledChange(function(mod)
 		self:notifyEnabled(mod)
 	end)
 
@@ -1914,7 +2163,7 @@ end
 
 --- fila del riel: baldosa + nombre + chevron; click = abrir ventana
 function Panel:buildCategoryRow(parent, cat, items, order, labelOverride)
-	local C = Styles.colors
+	local C = Theme.colors
 	local label = labelOverride or CATEGORY_LABELS[cat] or cat
 	local path = "rail/" .. cat
 
@@ -1977,7 +2226,7 @@ end
 
 --- module → background, title, icon(tile), toggle, expand, drawer.
 function Panel:renderModule(parent, mod, order, scope)
-	local C = Styles.colors
+	local C = Theme.colors
 	local host = self.host
 	local cat = mod.category or "misc"
 	local path = "panel/" .. cat .. "/" .. mod.id
@@ -2221,7 +2470,7 @@ end
 -- -- filas de pegatinas ----------------------------------------------------------------
 
 function Panel:renderWidget(parent, def, order, scope)
-	local C = Styles.colors
+	local C = Theme.colors
 	local path = "panel/widget/" .. def.id
 
 	local row = Renderer.tag(mk("TextButton", {
@@ -2378,6 +2627,7 @@ __src["src/ui/Renderer.luau"] = [=[
 
 local Styles = plv_import("src/ui/Styles.luau")
 local Identity = plv_import("src/core/Identity.luau")
+local Theme = plv_import("src/core/Theme.luau")
 
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -2387,6 +2637,8 @@ local FONT_BOLD = Enum.Font[Styles.text.fontBold]
 
 local Renderer = {}
 Renderer.Styles = Styles
+
+local C = Theme.colors
 
 local MB1 = Enum.UserInputType.MouseButton1
 local TOUCH = Enum.UserInputType.Touch
@@ -2434,7 +2686,7 @@ Renderer.corner = corner
 
 local function edge(parent)
 	local u = Instance.new("UIStroke")
-	u.Color = c3(Styles.colors.line)
+	u.Color = c3(C.line)
 	u.Thickness = 1
 	u.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	u.Parent = parent
@@ -2449,7 +2701,7 @@ Renderer.edge = edge
 function Renderer.tile(parent, path, letter, size)
 	size = size or 34
 	local tile = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.raised),
+		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(size, size),
 	}), path)
@@ -2459,7 +2711,7 @@ function Renderer.tile(parent, path, letter, size)
 		Font = FONT_BOLD,
 		Text = tostring(letter):sub(1, 2):upper(),
 		TextSize = math.floor(size * 0.46),
-		TextColor3 = c3(Styles.colors.ash),
+		TextColor3 = c3(C.ash),
 		Size = UDim2.new(1, 0, 1, 0),
 	}), path .. "/letra")
 	l.Parent = tile
@@ -2473,7 +2725,7 @@ end
 function Renderer.juice(btn, opts)
 	opts = opts or {}
 	local rest = opts.rest and c3(opts.rest) or nil
-	local hoverBg = c3(opts.hover or Styles.colors.line)
+	local hoverBg = c3(opts.hover or C.line)
 	if rest then
 		btn.MouseEnter:Connect(function()
 			TweenService:Create(btn, TweenInfo.new(0.08), {BackgroundColor3 = hoverBg}):Play()
@@ -2502,7 +2754,7 @@ function Renderer.label(parent, path, str, opts)	opts = opts or {}
 		BackgroundTransparency = 1,
 		Font = opts.bold and FONT_BOLD or FONT,
 		Text = str,
-		TextColor3 = c3(opts.color or Styles.colors.bone),
+		TextColor3 = c3(opts.color or C.bone),
 		TextSize = opts.size or Styles.text.size,
 		TextXAlignment = opts.align or Enum.TextXAlignment.Left,
 		TextTruncate = opts.truncate and Enum.TextTruncate.AtEnd or Enum.TextTruncate.None,
@@ -2603,7 +2855,7 @@ function Renderer.toggle(parent, path, node, get, set)
 	})
 
 	local track = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.line),
+		BackgroundColor3 = c3(C.line),
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(40, 22),
 		Position = UDim2.new(1, -40, 0.5, -11),
@@ -2612,7 +2864,7 @@ function Renderer.toggle(parent, path, node, get, set)
 	track.Parent = row
 
 	local knob = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.bone),
+		BackgroundColor3 = c3(C.bone),
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(16, 16),
 		Position = UDim2.new(0, 3, 0.5, -8),
@@ -2622,7 +2874,7 @@ function Renderer.toggle(parent, path, node, get, set)
 
 	local lastTween = nil
 	local function render(on)
-		track.BackgroundColor3 = c3(on and Styles.colors.accent or Styles.colors.line)
+		track.BackgroundColor3 = c3(on and C.accent or C.line)
 		local target = on and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
 		-- respuesta corta (<400ms), nunca dos por el mismo motivo
 		if lastTween then
@@ -2663,14 +2915,14 @@ function Renderer.slider(parent, path, node, get, set)
 		truncate = true,
 	})
 	local value = Renderer.label(row, path .. "/value", "", {
-		color = Styles.colors.ash,
+		color = C.ash,
 		size2d = UDim2.new(0, 60, 0, 20),
 		pos = UDim2.new(1, -60, 0, 0),
 		align = Enum.TextXAlignment.Right,
 	})
 
 	local track = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.line),
+		BackgroundColor3 = c3(C.line),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, 5),
 		Position = UDim2.new(0, 0, 0, 36),
@@ -2679,7 +2931,7 @@ function Renderer.slider(parent, path, node, get, set)
 	track.Parent = row
 
 	local fill = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.accent),
+		BackgroundColor3 = c3(C.accent),
 		BorderSizePixel = 0,
 		Size = UDim2.new(0, 0, 1, 0),
 	}), path .. "/fill")
@@ -2687,7 +2939,7 @@ function Renderer.slider(parent, path, node, get, set)
 	fill.Parent = track
 
 	local knob = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.bone),
+		BackgroundColor3 = c3(C.bone),
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(14, 14),
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -2775,14 +3027,14 @@ function Renderer.range(parent, path, node, get, set)
 		truncate = true,
 	})
 	local value = Renderer.label(row, path .. "/value", "", {
-		color = Styles.colors.ash,
+		color = C.ash,
 		size2d = UDim2.new(0, 96, 0, 20),
 		pos = UDim2.new(1, -96, 0, 0),
 		align = Enum.TextXAlignment.Right,
 	})
 
 	local track = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.line),
+		BackgroundColor3 = c3(C.line),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, 5),
 		Position = UDim2.new(0, 0, 0, 36),
@@ -2791,14 +3043,14 @@ function Renderer.range(parent, path, node, get, set)
 	track.Parent = row
 
 	local fill = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.accent),
+		BackgroundColor3 = c3(C.accent),
 		BorderSizePixel = 0,
 	}), path .. "/fill")
 	corner(fill, 3)
 	fill.Parent = track
 
 	local knobLow = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.bone),
+		BackgroundColor3 = c3(C.bone),
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(14, 14),
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -2807,7 +3059,7 @@ function Renderer.range(parent, path, node, get, set)
 	knobLow.Parent = track
 
 	local knobHigh = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.bone),
+		BackgroundColor3 = c3(C.bone),
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(14, 14),
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -2910,18 +3162,18 @@ function Renderer.dropdown(parent, path, node, get, set)
 
 	local current = node.default or (node.options and node.options[1]) or ""
 	local btn = tag(mk("TextButton", {
-		BackgroundColor3 = c3(Styles.colors.raised),
+		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
 		Size = UDim2.new(0, 160, 0, 26),
 		Position = UDim2.new(1, -160, 0.5, -13),
 		Font = FONT,
 		TextSize = Styles.text.size,
-		TextColor3 = c3(Styles.colors.bone),
+		TextColor3 = c3(C.bone),
 		Text = "",
 	}), path .. "/button")
 	corner(btn)
 	edge(btn)
-	Renderer.juice(btn, {rest = Styles.colors.raised, hover = Styles.colors.line})
+	Renderer.juice(btn, {rest = C.raised, hover = C.line})
 	btn.Parent = head
 
 	local btnText = Renderer.label(btn, path .. "/value", tostring(get() or current), {
@@ -2930,7 +3182,7 @@ function Renderer.dropdown(parent, path, node, get, set)
 		truncate = true,
 	})
 	Renderer.label(btn, path .. "/arrow", "▾", {
-		color = Styles.colors.ash,
+		color = C.ash,
 		size2d = UDim2.new(0, 18, 1, 0),
 		pos = UDim2.new(1, -20, 0, 0),
 		align = Enum.TextXAlignment.Center,
@@ -2939,7 +3191,7 @@ function Renderer.dropdown(parent, path, node, get, set)
 
 	-- La lista de opciones empuja el layout al abrirse (no flota sobre nada).
 	local list = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.raised),
+		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, #node.options * 28),
 		Visible = false,
@@ -2957,7 +3209,7 @@ function Renderer.dropdown(parent, path, node, get, set)
 			Size = UDim2.new(1, 0, 0, 28),
 			Font = FONT,
 			TextSize = Styles.text.size,
-			TextColor3 = c3(Styles.colors.ash),
+			TextColor3 = c3(C.ash),
 			Text = opt,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			LayoutOrder = i,
@@ -2966,10 +3218,10 @@ function Renderer.dropdown(parent, path, node, get, set)
 		pad.PaddingLeft = UDim.new(0, 10)
 		pad.Parent = ob
 		ob.MouseEnter:Connect(function()
-			ob.TextColor3 = c3(Styles.colors.bone)
+			ob.TextColor3 = c3(C.bone)
 		end)
 		ob.MouseLeave:Connect(function()
-			ob.TextColor3 = c3(Styles.colors.ash)
+			ob.TextColor3 = c3(C.ash)
 		end)
 		ob.Activated:Connect(function()
 			set(opt)
@@ -3007,7 +3259,7 @@ function Renderer.color(parent, path, node, get, set)
 	})
 
 	local name = Renderer.label(row, path .. "/value", "", {
-		color = Styles.colors.ash,
+		color = C.ash,
 		size2d = UDim2.new(0, 110, 1, 0),
 		pos = UDim2.new(1, -134, 0, 0),
 		align = Enum.TextXAlignment.Right,
@@ -3068,17 +3320,17 @@ function Renderer.bind(parent, path, node, get, set)
 	})
 
 	local btn = tag(mk("TextButton", {
-		BackgroundColor3 = c3(Styles.colors.raised),
+		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
 		Size = UDim2.new(0, 130, 0, 26),
 		Position = UDim2.new(1, -130, 0.5, -13),
 		Font = FONT,
 		TextSize = Styles.text.size,
-		TextColor3 = c3(Styles.colors.ash),
+		TextColor3 = c3(C.ash),
 	}), path .. "/button")
 	corner(btn)
 	edge(btn)
-	Renderer.juice(btn, {rest = Styles.colors.raised, hover = Styles.colors.line})
+	Renderer.juice(btn, {rest = C.raised, hover = C.line})
 	btn.Parent = row
 
 	local capturing = false
@@ -3126,14 +3378,14 @@ function Renderer.text(parent, path, node, get, set)
 	})
 
 	local box = tag(mk("TextBox", {
-		BackgroundColor3 = c3(Styles.colors.raised),
+		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
 		Size = UDim2.new(0, 160, 0, 26),
 		Position = UDim2.new(1, -160, 0.5, -13),
 		Font = FONT,
 		TextSize = Styles.text.size,
-		TextColor3 = c3(Styles.colors.bone),
-		PlaceholderColor3 = c3(Styles.colors.ash),
+		TextColor3 = c3(C.bone),
+		PlaceholderColor3 = c3(C.ash),
 		PlaceholderText = node.placeholder or "…",
 		Text = tostring(get() or ""),
 		ClearTextOnFocus = false,
@@ -3156,17 +3408,17 @@ end
 --- button → ejecuta node.onPress().
 function Renderer.button(parent, path, node)
 	local btn = tag(mk("TextButton", {
-		BackgroundColor3 = c3(Styles.colors.raised),
+		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, Styles.metrics.controlHeight),
 		Font = FONT_BOLD,
 		TextSize = Styles.text.size,
-		TextColor3 = c3(Styles.colors.bone),
+		TextColor3 = c3(C.bone),
 		Text = node.label or node.id,
 	}), path)
 	corner(btn)
 	edge(btn)
-	Renderer.juice(btn, {rest = Styles.colors.raised, hover = Styles.colors.line})
+	Renderer.juice(btn, {rest = C.raised, hover = C.line})
 	btn.Parent = parent
 
 	btn.Activated:Connect(function()
@@ -3184,7 +3436,7 @@ end
 --- note → texto dim, envuelto.
 function Renderer.note(parent, path, node)
 	local l = Renderer.label(parent, path, node.text or node.label or "", {
-		color = Styles.colors.ash,
+		color = C.ash,
 		size = Styles.text.dim,
 		wrap = true,
 		size2d = UDim2.new(1, 0, 0, 0),
@@ -3199,7 +3451,7 @@ function Renderer.separator(parent, path)
 		Size = UDim2.new(1, 0, 0, 9),
 	}), path)
 	local line = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.line),
+		BackgroundColor3 = c3(C.line),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, 1),
 		Position = UDim2.new(0, 0, 0, 4),
@@ -3223,7 +3475,7 @@ function Renderer.group(parent, path, node, ctx)
 
 	if node.label then
 		local head = Renderer.label(wrap, path .. "/header", node.label, {
-			color = Styles.colors.ash,
+			color = C.ash,
 			size = Styles.text.small,
 			bold = true,
 			size2d = UDim2.new(1, 0, 0, 18),
@@ -3394,6 +3646,7 @@ __src["src/ui/Widgets.luau"] = [=[
 
 local Renderer = plv_import("src/ui/Renderer.luau")
 local Styles = plv_import("src/ui/Styles.luau")
+local Theme = plv_import("src/core/Theme.luau")
 
 local RunService = game:GetService("RunService")
 
@@ -3418,7 +3671,7 @@ Widgets.__index = Widgets
 --- build(gui, path) recibe defs con refread(): (texto del valor) y
 --- opcionalmente interval (segundos) o mode="frames" (fps).
 local function sticker(gui, path, def)
-	local C = Styles.colors
+	local C = Theme.colors
 	local M = Styles.metrics
 
 	local H = def.height or M.stickerHeight
@@ -3610,6 +3863,33 @@ local REGISTRY = {
 		end,
 	},
 	{
+		id = "ping",
+		title = "Ping",
+		description = "Latencia con el servidor.",
+		interval = 1,
+		width = 92,
+		x = 330, y = 76,
+		read = function()
+			local p = game:GetService("Players").LocalPlayer
+			local ms = p and p:GetNetworkPing()
+			if not ms then
+				return "—"
+			end
+			return string.format("%d ms", math.floor(ms * 1000 + 0.5))
+		end,
+	},
+	{
+		id = "sesion",
+		title = "Sesión",
+		description = "Tiempo desde que cargaste el menú.",
+		interval = 1,
+		x = 430, y = 76,
+		read = function()
+			local t = math.floor(os.clock() - (Widgets._startedAt or 0))
+			return string.format("%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
+		end,
+	},
+	{
 		id = "activos",
 		title = "Módulos activos",
 		description = "Cuántos módulos están prendidos.",
@@ -3624,6 +3904,7 @@ local REGISTRY = {
 
 function Widgets.new(gui)
 	local self = setmetatable({}, Widgets)
+	Widgets._startedAt = os.clock()
 	self.gui = gui
 	self.live = {}
 	self.defs = REGISTRY

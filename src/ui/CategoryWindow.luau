@@ -15,6 +15,7 @@
 
 local Renderer = plv_import("src/ui/Renderer.luau")
 local Styles = plv_import("src/ui/Styles.luau")
+local Theme = plv_import("src/core/Theme.luau")
 
 local TweenService = game:GetService("TweenService")
 
@@ -34,7 +35,7 @@ CategoryWindow.__index = CategoryWindow
 function CategoryWindow.new(gui, opts)
 	local self = setmetatable({}, CategoryWindow)
 	local M = Styles.metrics
-	local C = Styles.colors
+	local C = Theme.colors
 	self.opts = opts
 	self.id = opts.id
 	self.scope = "win:" .. opts.id
@@ -178,8 +179,8 @@ function CategoryWindow:focus()
 	self.instance.ZIndex = self._zbase
 	local stroke = self.instance:FindFirstChildOfClass("UIStroke")
 	if stroke then
-		stroke.Color = c3(Styles.colors.accent)
-		TweenService:Create(stroke, TweenInfo.new(0.3), {Color = c3(Styles.colors.line)}):Play()
+		stroke.Color = c3(C.accent)
+		TweenService:Create(stroke, TweenInfo.new(0.3), {Color = c3(C.line)}):Play()
 	end
 end
 

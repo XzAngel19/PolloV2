@@ -21,6 +21,7 @@
 local Renderer = plv_import("src/ui/Renderer.luau")
 local CategoryWindow = plv_import("src/ui/CategoryWindow.luau")
 local Styles = plv_import("src/ui/Styles.luau")
+local Theme = plv_import("src/core/Theme.luau")
 
 local TweenService = game:GetService("TweenService")
 
@@ -60,7 +61,7 @@ function Panel.new(gui, host, widgets)
 	self._cascade = 0
 
 	local M = Styles.metrics
-	local C = Styles.colors
+	local C = Theme.colors
 
 	local vp = gui.AbsoluteSize
 	if vp.Y < 10 then
@@ -129,11 +130,12 @@ function Panel.new(gui, host, widgets)
 	search.Parent = rail
 	self.search = search
 
-	-- lista de categorías
+	-- lista de categorías (deja lugar al pie con el selector de tema)
+	local FOOT_H = 38
 	local list = Renderer.tag(mk("ScrollingFrame", {
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Size = UDim2.new(1, -M.padding * 2, 1, -(78 + M.padding + 8)),
+		Size = UDim2.new(1, -M.padding * 2, 1, -(78 + FOOT_H + M.padding + 6)),
 		Position = UDim2.new(0, M.padding, 0, 78),
 		CanvasSize = UDim2.new(0, 0, 0, 0),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -145,6 +147,57 @@ function Panel.new(gui, host, widgets)
 	ll.Padding = UDim.new(0, 3)
 	ll.Parent = list
 	list.Parent = rail
+
+	-- pie: selector de tema (carita a carita · click = siguiente)
+	local foot = Renderer.tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, -M.padding * 2, 0, FOOT_H),
+		Position = UDim2.new(0, M.padding, 1, -(FOOT_H + 8)),
+	}), "rail/pie")
+	foot.Parent = rail
+
+	local footLine = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.line),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 1),
+	}), "rail/pie/linea")
+	footLine.Parent = foot
+
+	Renderer.label(foot, "rail/pie/etiqueta", "Tema", {
+		color = C.ash,
+		size = Styles.text.small,
+		size2d = UDim2.new(0, 60, 1, 0),
+	})
+	local themeBtn = Renderer.tag(mk("TextButton", {
+		BackgroundTransparency = 1,
+		Text = "",
+		Size = UDim2.new(1, -60, 1, 0),
+		Position = UDim2.new(0, 60, 0, 0),
+		AutoButtonColor = false,
+	}), "rail/pie/tema")
+	local themeName = Renderer.label(themeBtn, "rail/pie/tema/nombre", Theme.label(Theme.current()), {
+		size = Styles.text.dim,
+		size2d = UDim2.new(1, -20, 1, 0),
+	})
+	Renderer.label(themeBtn, "rail/pie/tema/swap", "›", {
+		color = C.ash,
+		bold = true,
+		size = 16,
+		size2d = UDim2.new(0, 16, 1, 0),
+		pos = UDim2.new(1, -16, 0, 0),
+		align = Enum.TextXAlignment.Center,
+	})
+	themeBtn.Parent = foot
+	themeBtn.MouseEnter:Connect(function()
+		themeName.TextColor3 = c3(C.accent)
+	end)
+	themeBtn.MouseLeave:Connect(function()
+		themeName.TextColor3 = c3(C.bone)
+	end)
+	themeBtn.Activated:Connect(function()
+		Theme.next() -- dispara Theme.onChange → Main reconstruye la UI
+	end)
+	themeName.TextColor3 = c3(C.bone)
 
 	-- poblar: una fila por categoría presente + pegatinas
 	local byCat = {}
@@ -178,7 +231,7 @@ function Panel.new(gui, host, widgets)
 		end
 	end)
 
-	host.onEnabledChange(function(mod)
+	self.detach = host.onEnabledChange(function(mod)
 		self:notifyEnabled(mod)
 	end)
 
@@ -187,7 +240,7 @@ end
 
 --- fila del riel: baldosa + nombre + chevron; click = abrir ventana
 function Panel:buildCategoryRow(parent, cat, items, order, labelOverride)
-	local C = Styles.colors
+	local C = Theme.colors
 	local label = labelOverride or CATEGORY_LABELS[cat] or cat
 	local path = "rail/" .. cat
 
@@ -250,7 +303,7 @@ end
 
 --- module → background, title, icon(tile), toggle, expand, drawer.
 function Panel:renderModule(parent, mod, order, scope)
-	local C = Styles.colors
+	local C = Theme.colors
 	local host = self.host
 	local cat = mod.category or "misc"
 	local path = "panel/" .. cat .. "/" .. mod.id
@@ -494,7 +547,7 @@ end
 -- -- filas de pegatinas ----------------------------------------------------------------
 
 function Panel:renderWidget(parent, def, order, scope)
-	local C = Styles.colors
+	local C = Theme.colors
 	local path = "panel/widget/" .. def.id
 
 	local row = Renderer.tag(mk("TextButton", {

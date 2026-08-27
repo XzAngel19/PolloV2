@@ -23,6 +23,7 @@ local suites = {
 	"test/suites/identity_test.lua",
 	"test/suites/spec_test.lua",
 	"test/suites/builders_test.lua",
+	"test/suites/theme_test.lua",
 	"test/suites/modules_test.lua",
 }
 

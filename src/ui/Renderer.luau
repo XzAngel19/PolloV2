@@ -21,6 +21,7 @@
 
 local Styles = plv_import("src/ui/Styles.luau")
 local Identity = plv_import("src/core/Identity.luau")
+local Theme = plv_import("src/core/Theme.luau")
 
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -30,6 +31,8 @@ local FONT_BOLD = Enum.Font[Styles.text.fontBold]
 
 local Renderer = {}
 Renderer.Styles = Styles
+
+local C = Theme.colors
 
 local MB1 = Enum.UserInputType.MouseButton1
 local TOUCH = Enum.UserInputType.Touch
@@ -77,7 +80,7 @@ Renderer.corner = corner
 
 local function edge(parent)
 	local u = Instance.new("UIStroke")
-	u.Color = c3(Styles.colors.line)
+	u.Color = c3(C.line)
 	u.Thickness = 1
 	u.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	u.Parent = parent
@@ -92,7 +95,7 @@ Renderer.edge = edge
 function Renderer.tile(parent, path, letter, size)
 	size = size or 34
 	local tile = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.raised),
+		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(size, size),
 	}), path)
@@ -102,7 +105,7 @@ function Renderer.tile(parent, path, letter, size)
 		Font = FONT_BOLD,
 		Text = tostring(letter):sub(1, 2):upper(),
 		TextSize = math.floor(size * 0.46),
-		TextColor3 = c3(Styles.colors.ash),
+		TextColor3 = c3(C.ash),
 		Size = UDim2.new(1, 0, 1, 0),
 	}), path .. "/letra")
 	l.Parent = tile
@@ -116,7 +119,7 @@ end
 function Renderer.juice(btn, opts)
 	opts = opts or {}
 	local rest = opts.rest and c3(opts.rest) or nil
-	local hoverBg = c3(opts.hover or Styles.colors.line)
+	local hoverBg = c3(opts.hover or C.line)
 	if rest then
 		btn.MouseEnter:Connect(function()
 			TweenService:Create(btn, TweenInfo.new(0.08), {BackgroundColor3 = hoverBg}):Play()
@@ -145,7 +148,7 @@ function Renderer.label(parent, path, str, opts)	opts = opts or {}
 		BackgroundTransparency = 1,
 		Font = opts.bold and FONT_BOLD or FONT,
 		Text = str,
-		TextColor3 = c3(opts.color or Styles.colors.bone),
+		TextColor3 = c3(opts.color or C.bone),
 		TextSize = opts.size or Styles.text.size,
 		TextXAlignment = opts.align or Enum.TextXAlignment.Left,
 		TextTruncate = opts.truncate and Enum.TextTruncate.AtEnd or Enum.TextTruncate.None,
@@ -246,7 +249,7 @@ function Renderer.toggle(parent, path, node, get, set)
 	})
 
 	local track = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.line),
+		BackgroundColor3 = c3(C.line),
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(40, 22),
 		Position = UDim2.new(1, -40, 0.5, -11),
@@ -255,7 +258,7 @@ function Renderer.toggle(parent, path, node, get, set)
 	track.Parent = row
 
 	local knob = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.bone),
+		BackgroundColor3 = c3(C.bone),
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(16, 16),
 		Position = UDim2.new(0, 3, 0.5, -8),
@@ -265,7 +268,7 @@ function Renderer.toggle(parent, path, node, get, set)
 
 	local lastTween = nil
 	local function render(on)
-		track.BackgroundColor3 = c3(on and Styles.colors.accent or Styles.colors.line)
+		track.BackgroundColor3 = c3(on and C.accent or C.line)
 		local target = on and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
 		-- respuesta corta (<400ms), nunca dos por el mismo motivo
 		if lastTween then
@@ -306,14 +309,14 @@ function Renderer.slider(parent, path, node, get, set)
 		truncate = true,
 	})
 	local value = Renderer.label(row, path .. "/value", "", {
-		color = Styles.colors.ash,
+		color = C.ash,
 		size2d = UDim2.new(0, 60, 0, 20),
 		pos = UDim2.new(1, -60, 0, 0),
 		align = Enum.TextXAlignment.Right,
 	})
 
 	local track = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.line),
+		BackgroundColor3 = c3(C.line),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, 5),
 		Position = UDim2.new(0, 0, 0, 36),
@@ -322,7 +325,7 @@ function Renderer.slider(parent, path, node, get, set)
 	track.Parent = row
 
 	local fill = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.accent),
+		BackgroundColor3 = c3(C.accent),
 		BorderSizePixel = 0,
 		Size = UDim2.new(0, 0, 1, 0),
 	}), path .. "/fill")
@@ -330,7 +333,7 @@ function Renderer.slider(parent, path, node, get, set)
 	fill.Parent = track
 
 	local knob = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.bone),
+		BackgroundColor3 = c3(C.bone),
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(14, 14),
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -418,14 +421,14 @@ function Renderer.range(parent, path, node, get, set)
 		truncate = true,
 	})
 	local value = Renderer.label(row, path .. "/value", "", {
-		color = Styles.colors.ash,
+		color = C.ash,
 		size2d = UDim2.new(0, 96, 0, 20),
 		pos = UDim2.new(1, -96, 0, 0),
 		align = Enum.TextXAlignment.Right,
 	})
 
 	local track = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.line),
+		BackgroundColor3 = c3(C.line),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, 5),
 		Position = UDim2.new(0, 0, 0, 36),
@@ -434,14 +437,14 @@ function Renderer.range(parent, path, node, get, set)
 	track.Parent = row
 
 	local fill = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.accent),
+		BackgroundColor3 = c3(C.accent),
 		BorderSizePixel = 0,
 	}), path .. "/fill")
 	corner(fill, 3)
 	fill.Parent = track
 
 	local knobLow = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.bone),
+		BackgroundColor3 = c3(C.bone),
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(14, 14),
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -450,7 +453,7 @@ function Renderer.range(parent, path, node, get, set)
 	knobLow.Parent = track
 
 	local knobHigh = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.bone),
+		BackgroundColor3 = c3(C.bone),
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(14, 14),
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -553,18 +556,18 @@ function Renderer.dropdown(parent, path, node, get, set)
 
 	local current = node.default or (node.options and node.options[1]) or ""
 	local btn = tag(mk("TextButton", {
-		BackgroundColor3 = c3(Styles.colors.raised),
+		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
 		Size = UDim2.new(0, 160, 0, 26),
 		Position = UDim2.new(1, -160, 0.5, -13),
 		Font = FONT,
 		TextSize = Styles.text.size,
-		TextColor3 = c3(Styles.colors.bone),
+		TextColor3 = c3(C.bone),
 		Text = "",
 	}), path .. "/button")
 	corner(btn)
 	edge(btn)
-	Renderer.juice(btn, {rest = Styles.colors.raised, hover = Styles.colors.line})
+	Renderer.juice(btn, {rest = C.raised, hover = C.line})
 	btn.Parent = head
 
 	local btnText = Renderer.label(btn, path .. "/value", tostring(get() or current), {
@@ -573,7 +576,7 @@ function Renderer.dropdown(parent, path, node, get, set)
 		truncate = true,
 	})
 	Renderer.label(btn, path .. "/arrow", "▾", {
-		color = Styles.colors.ash,
+		color = C.ash,
 		size2d = UDim2.new(0, 18, 1, 0),
 		pos = UDim2.new(1, -20, 0, 0),
 		align = Enum.TextXAlignment.Center,
@@ -582,7 +585,7 @@ function Renderer.dropdown(parent, path, node, get, set)
 
 	-- La lista de opciones empuja el layout al abrirse (no flota sobre nada).
 	local list = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.raised),
+		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, #node.options * 28),
 		Visible = false,
@@ -600,7 +603,7 @@ function Renderer.dropdown(parent, path, node, get, set)
 			Size = UDim2.new(1, 0, 0, 28),
 			Font = FONT,
 			TextSize = Styles.text.size,
-			TextColor3 = c3(Styles.colors.ash),
+			TextColor3 = c3(C.ash),
 			Text = opt,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			LayoutOrder = i,
@@ -609,10 +612,10 @@ function Renderer.dropdown(parent, path, node, get, set)
 		pad.PaddingLeft = UDim.new(0, 10)
 		pad.Parent = ob
 		ob.MouseEnter:Connect(function()
-			ob.TextColor3 = c3(Styles.colors.bone)
+			ob.TextColor3 = c3(C.bone)
 		end)
 		ob.MouseLeave:Connect(function()
-			ob.TextColor3 = c3(Styles.colors.ash)
+			ob.TextColor3 = c3(C.ash)
 		end)
 		ob.Activated:Connect(function()
 			set(opt)
@@ -650,7 +653,7 @@ function Renderer.color(parent, path, node, get, set)
 	})
 
 	local name = Renderer.label(row, path .. "/value", "", {
-		color = Styles.colors.ash,
+		color = C.ash,
 		size2d = UDim2.new(0, 110, 1, 0),
 		pos = UDim2.new(1, -134, 0, 0),
 		align = Enum.TextXAlignment.Right,
@@ -711,17 +714,17 @@ function Renderer.bind(parent, path, node, get, set)
 	})
 
 	local btn = tag(mk("TextButton", {
-		BackgroundColor3 = c3(Styles.colors.raised),
+		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
 		Size = UDim2.new(0, 130, 0, 26),
 		Position = UDim2.new(1, -130, 0.5, -13),
 		Font = FONT,
 		TextSize = Styles.text.size,
-		TextColor3 = c3(Styles.colors.ash),
+		TextColor3 = c3(C.ash),
 	}), path .. "/button")
 	corner(btn)
 	edge(btn)
-	Renderer.juice(btn, {rest = Styles.colors.raised, hover = Styles.colors.line})
+	Renderer.juice(btn, {rest = C.raised, hover = C.line})
 	btn.Parent = row
 
 	local capturing = false
@@ -769,14 +772,14 @@ function Renderer.text(parent, path, node, get, set)
 	})
 
 	local box = tag(mk("TextBox", {
-		BackgroundColor3 = c3(Styles.colors.raised),
+		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
 		Size = UDim2.new(0, 160, 0, 26),
 		Position = UDim2.new(1, -160, 0.5, -13),
 		Font = FONT,
 		TextSize = Styles.text.size,
-		TextColor3 = c3(Styles.colors.bone),
-		PlaceholderColor3 = c3(Styles.colors.ash),
+		TextColor3 = c3(C.bone),
+		PlaceholderColor3 = c3(C.ash),
 		PlaceholderText = node.placeholder or "…",
 		Text = tostring(get() or ""),
 		ClearTextOnFocus = false,
@@ -799,17 +802,17 @@ end
 --- button → ejecuta node.onPress().
 function Renderer.button(parent, path, node)
 	local btn = tag(mk("TextButton", {
-		BackgroundColor3 = c3(Styles.colors.raised),
+		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, Styles.metrics.controlHeight),
 		Font = FONT_BOLD,
 		TextSize = Styles.text.size,
-		TextColor3 = c3(Styles.colors.bone),
+		TextColor3 = c3(C.bone),
 		Text = node.label or node.id,
 	}), path)
 	corner(btn)
 	edge(btn)
-	Renderer.juice(btn, {rest = Styles.colors.raised, hover = Styles.colors.line})
+	Renderer.juice(btn, {rest = C.raised, hover = C.line})
 	btn.Parent = parent
 
 	btn.Activated:Connect(function()
@@ -827,7 +830,7 @@ end
 --- note → texto dim, envuelto.
 function Renderer.note(parent, path, node)
 	local l = Renderer.label(parent, path, node.text or node.label or "", {
-		color = Styles.colors.ash,
+		color = C.ash,
 		size = Styles.text.dim,
 		wrap = true,
 		size2d = UDim2.new(1, 0, 0, 0),
@@ -842,7 +845,7 @@ function Renderer.separator(parent, path)
 		Size = UDim2.new(1, 0, 0, 9),
 	}), path)
 	local line = tag(mk("Frame", {
-		BackgroundColor3 = c3(Styles.colors.line),
+		BackgroundColor3 = c3(C.line),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, 1),
 		Position = UDim2.new(0, 0, 0, 4),
@@ -866,7 +869,7 @@ function Renderer.group(parent, path, node, ctx)
 
 	if node.label then
 		local head = Renderer.label(wrap, path .. "/header", node.label, {
-			color = Styles.colors.ash,
+			color = C.ash,
 			size = Styles.text.small,
 			bold = true,
 			size2d = UDim2.new(1, 0, 0, 18),

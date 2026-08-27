@@ -39,6 +39,13 @@ Sin red, un solo archivo: pegar entero [`dist/bundle.lua`](dist/bundle.lua).
   adaptación por juego ya está lista en `src/game/Bridge.luau` (una fuente
   por juego, cero forks — plantilla en `src/game/sources/ejemplo.lua`)
 
+## Temas
+
+El pie del riel cambia de tema con un click: **Angélico** (marfil + ámbar,
+el default pedido) y **Nocturno** (el oscuro curado del doc). El estado del
+menú sobrevive al cambio. Todo pasa por `src/core/Theme.luau` — el tema es
+dato, y el gate de paleta lo vigila igual (nunca `#FFFFFF`).
+
 ## Escribir un módulo
 
 Con helpers (`src/core/Builders.luau`) — producen el mismo spec plano,

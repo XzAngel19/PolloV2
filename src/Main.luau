@@ -125,6 +125,14 @@ function Main.start()
 	end
 	function host.onEnabledChange(fn)
 		table.insert(enabledListeners, fn)
+		return function()
+			for i, f in ipairs(enabledListeners) do
+				if f == fn then
+					table.remove(enabledListeners, i)
+					break
+				end
+			end
+		end
 	end
 	local function fireEnabled(mod)
 		for _, fn in ipairs(enabledListeners) do
@@ -165,18 +173,59 @@ function Main.start()
 
 	local widgets = Widgets.new(gui)
 	widgets:bindHost(host)
-	local panel = Panel.new(gui, host, widgets)
-	local dock = Dock.new(gui, {
-		onToggle = function()
-			panel:setVisible(not panel:isVisible())
-		end,
-	})
+
+	-- La UI es reconstruible: cambiar de tema (o futuro paso 2 completo)
+	-- tira el árbol y lo vuelve a crear. El ESTADO (valores, módulos
+	-- activos, corazón latiente) no se toca.
+	local ui = {panel = nil, dock = nil, detachPanel = nil}
+
+	local function buildUI()
+		for _, ch in ipairs(gui:GetChildren()) do
+			ch:Destroy()
+		end
+		Renderer.cleanup()
+		if ui.detachPanel then
+			pcall(ui.detachPanel)
+			ui.detachPanel = nil
+		end
+		-- pegatinas: destruir y volver a prender las que estaban visibles
+		local openStickers = {}
+		for _, def in ipairs(widgets:list()) do
+			if widgets:isVisible(def.id) then
+				table.insert(openStickers, def.id)
+			end
+		end
+		widgets:cleanup()
+
+		ui.panel = Panel.new(gui, host, widgets)
+		ui.detachPanel = ui.panel.detach
+		ui.dock = Dock.new(gui, {
+			onToggle = function()
+				if ui.panel then
+					ui.panel:setVisible(not ui.panel:isVisible())
+				end
+			end,
+		})
+		for _, id in ipairs(openStickers) do
+			if not widgets:isVisible(id) then
+				widgets:toggle(id)
+			end
+		end
+	end
+
+	local stopTheme = plv_import("src/core/Theme.luau").onChange(buildUI)
+	buildUI()
+
 	local stopInput = Input.start({
 		toggleMenu = function()
-			panel:setVisible(not panel:isVisible())
+			if ui.panel then
+				ui.panel:setVisible(not ui.panel:isVisible())
+			end
 		end,
 		focusSearch = function()
-			panel:focusSearch()
+			if ui.panel then
+				ui.panel:focusSearch()
+			end
 		end,
 	})
 
@@ -193,14 +242,15 @@ function Main.start()
 		pcall(function()
 			plv_import("src/game/World.luau").restore()
 		end)
+		stopTheme()
 		widgets:cleanup()
 		stopInput()
 		Renderer.cleanup()
 		gui:Destroy()
 	end
 
-	print("[PolloV2] listo — panel grande, ventanas flotantes, pegatinas, mundo (Filtros/Cielo).")
-	print("[PolloV2] RightShift/logo: abrir · Ctrl+K: buscar · fila: activa · ···: ventana · Pegatinas: reloj, fecha, FPS, posición, activos.")
+	print("[PolloV2] listo — riel + ventanas por categoría + pegatinas + mundo.")
+	print("[PolloV2] RightShift/logo: abrir · Ctrl+K: buscar · fila: activa · +: opciones en línea · » en el pie del riel: cambiar tema.")
 	if #errors > 0 then
 		warn(("[PolloV2] %d problema(s) de spec rechazados (ver arriba)."):format(#errors))
 	end

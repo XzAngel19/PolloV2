@@ -15,6 +15,7 @@
 
 local Renderer = plv_import("src/ui/Renderer.luau")
 local Styles = plv_import("src/ui/Styles.luau")
+local Theme = plv_import("src/core/Theme.luau")
 
 local RunService = game:GetService("RunService")
 
@@ -39,7 +40,7 @@ Widgets.__index = Widgets
 --- build(gui, path) recibe defs con refread(): (texto del valor) y
 --- opcionalmente interval (segundos) o mode="frames" (fps).
 local function sticker(gui, path, def)
-	local C = Styles.colors
+	local C = Theme.colors
 	local M = Styles.metrics
 
 	local H = def.height or M.stickerHeight
@@ -231,6 +232,33 @@ local REGISTRY = {
 		end,
 	},
 	{
+		id = "ping",
+		title = "Ping",
+		description = "Latencia con el servidor.",
+		interval = 1,
+		width = 92,
+		x = 330, y = 76,
+		read = function()
+			local p = game:GetService("Players").LocalPlayer
+			local ms = p and p:GetNetworkPing()
+			if not ms then
+				return "—"
+			end
+			return string.format("%d ms", math.floor(ms * 1000 + 0.5))
+		end,
+	},
+	{
+		id = "sesion",
+		title = "Sesión",
+		description = "Tiempo desde que cargaste el menú.",
+		interval = 1,
+		x = 430, y = 76,
+		read = function()
+			local t = math.floor(os.clock() - (Widgets._startedAt or 0))
+			return string.format("%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
+		end,
+	},
+	{
 		id = "activos",
 		title = "Módulos activos",
 		description = "Cuántos módulos están prendidos.",
@@ -245,6 +273,7 @@ local REGISTRY = {
 
 function Widgets.new(gui)
 	local self = setmetatable({}, Widgets)
+	Widgets._startedAt = os.clock()
 	self.gui = gui
 	self.live = {}
 	self.defs = REGISTRY
