@@ -212,6 +212,71 @@ function Renderer.iconImg(parent, path, iconId, tintColor, size)
 	return img
 end
 
+--- Mármol etéreo: la textura va tintada del color de superficie (multiplica:
+--- el sprite es casi-blanco) y queda DEBAJO de todo el contenido (ZIndex 0
+--- con ZIndexBehavior Sibling: el menor de los hermanos pinta primero).
+function Renderer.textureMarble(parent, path, tint, transparency)
+	local Icons = plv_import("src/ui/Icons.luau")
+	local id = Icons.get("marble")
+	if not id then
+		return nil
+	end
+	local img = tag(mk("ImageLabel", {
+		BackgroundTransparency = 1,
+		Image = id,
+		ImageColor3 = c3(tint),
+		ImageTransparency = transparency or 0.72,
+		Size = UDim2.new(1, 0, 1, 0),
+		ScaleType = Enum.ScaleType.Crop,
+		ZIndex = 0,
+	}), path .. "/marmol")
+	img.Parent = parent
+	return img
+end
+
+--- Aura radiante detrás de una ventana: SPRITE HERMANO (el contenido de
+--- un hermano nunca pasa por debajo del fondo del otro con Sibling, así
+--- que la crea el caller como hijo del GUI y la mantiene en posición).
+function Renderer.aura(gui, path, color)
+	local Icons = plv_import("src/ui/Icons.luau")
+	local id = Icons.get("glow")
+	if not id then
+		return nil
+	end
+	local img = tag(mk("ImageLabel", {
+		BackgroundTransparency = 1,
+		Image = id,
+		ImageColor3 = c3(color),
+		ImageTransparency = 0.55,
+		Size = UDim2.new(1, 120, 1, 120),
+		Position = UDim2.fromScale(0.5, 0.5),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		ZIndex = 1,
+		Visible = false,
+	}), path .. "/aura")
+	img.Parent = gui
+	return img
+end
+
+--- Halo de energía alrededor de un punto/ícono (anillo con centro libre).
+function Renderer.dotHalo(parent, path, color, size)
+	local Icons = plv_import("src/ui/Icons.luau")
+	local id = Icons.get("dotglow")
+	if not id then
+		return nil
+	end
+	local img = tag(mk("ImageLabel", {
+		BackgroundTransparency = 1,
+		Image = id,
+		ImageColor3 = c3(color),
+		Size = UDim2.fromOffset(size or 20, size or 20),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+	}), path .. "/halo")
+	img.Parent = parent
+	return img
+end
+
 ------------------------------------------------------------- conexiones
 
 -- Las conexiones a servicios globales (UserInputService) sobrevivirían a un
@@ -845,19 +910,29 @@ end
 
 --- button → ejecuta node.onPress().
 function Renderer.button(parent, path, node)
+	-- regla de la casa: los botones son NARANJAS o BLANCOS (cta del tema)
 	local btn = tag(mk("TextButton", {
-		BackgroundColor3 = c3(C.raised),
+		BackgroundColor3 = c3(C.panel),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, Styles.metrics.controlHeight),
-		Font = FONT_BOLD,
+		Font = Enum.Font[Styles.text.fontBar],
 		TextSize = Styles.text.size,
-		TextColor3 = c3(C.bone),
+		TextColor3 = c3(C.cta),
 		Text = node.label or node.id,
 	}), path)
 	corner(btn)
-	edge(btn)
-	Renderer.juice(btn, {rest = C.raised, hover = C.line})
+	local btnEdge = edge(btn, C.cta, 0.3)
+	Renderer.glow(btn, C.cta, 0.82)
 	btn.Parent = parent
+
+	btn.MouseEnter:Connect(function()
+		btnEdge.Transparency = 0.05
+		btn.BackgroundColor3 = c3(C.raised)
+	end)
+	btn.MouseLeave:Connect(function()
+		btnEdge.Transparency = 0.3
+		btn.BackgroundColor3 = c3(C.panel)
+	end)
 
 	btn.Activated:Connect(function()
 		if node.onPress then

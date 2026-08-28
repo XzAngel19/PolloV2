@@ -851,6 +851,8 @@ local nocturno = {}
 for k, v in pairs(Styles.colors) do
 	nocturno[k] = v
 end
+nocturno.cta = "EDEDEF"    -- en nocturno los botones son BLANCOS
+nocturno.silver = "9FB3C8"
 
 --[[
 	Angelico — luz sin #FFFFFF:
@@ -869,6 +871,8 @@ local angelico = {
 	accentDim = "B45309",
 	danger = "E11D48",
 	success = "059669",
+	cta = "F59E0B",    -- botones: NARANJA (regla del usuario)
+	silver = "9FB3C8", -- inactivos: plata azulada fría
 }
 
 Theme.palettes = {
@@ -1766,6 +1770,19 @@ function CategoryWindow.new(gui, opts)
 	Renderer.corner(win)
 	Renderer.edge(win, C.accentDim, 0.35) -- keyline con carácter (outlines serias)
 	win.Parent = gui
+
+	-- celestial: mármol dentro + aura dorada fuera, siguiendo al drag
+	Renderer.textureMarble(win, chrome .. "/fondo", C.raised, 0.74)
+	local auraWin = Renderer.aura(gui, chrome, C.accent)
+	if auraWin then
+		local function sync()
+			auraWin.Position = win.Position
+			auraWin.Visible = win.Visible
+		end
+		win:GetPropertyChangedSignal("Position"):Connect(sync)
+		win:GetPropertyChangedSignal("Visible"):Connect(sync)
+		sync()
+	end
 	self.instance = win
 
 	-- header: título + ×; arrastrable
@@ -2153,15 +2170,20 @@ return Icons
 
 __src["src/ui/MenuWindow.luau"] = [=[
 --[[
-	MenuWindow.luau — el menú COMPUESTO (la ventana grande).
+	MenuWindow.luau — el menú COMPUESTO, en versión artefacto celestial.
 
-	Una sola ventana con tabs por categoría arriba (estilo la referencia
-	Alpine): columna izquierda = lista de módulos, columna derecha = las
-	opciones del módulo seleccionado. Las demás cosas (pegatinas, dex,
-	yield, temas) son ventanas aparte — esta ES el menú.
+	Estilo la referencia Alpine, versión nuestra (marfil + oro / noche):
+	- AURA dorada radiante detrás del panel (sprite radial tintable).
+	- Mármol etéreo bajo todo el contenido.
+	- Tabs ARRIBA como cajas distintas con borde; el activo brilla en oro.
+	- Cabecera en TRES compartimentos: marca · build/fecha · build/tema.
+	- Izquierda = lista de módulos, cada fila en su contenedor con keyline
+	  y el indicador activo = punto dorado con halo (no un checkbox).
+	- Derecha = opciones en GROUPBOX con borde y etiqueta montada en el
+	  borde. Los botones: naranja o blanco, siempre.
 
-	Sin ×: se cierra tocando otra vez el item/tab activo de la barra.
-	Arrastrable por la cabecera. Identidad: menu/<cat>/<mod>[/...].
+	Sin ×: el tab/item activo es el interruptor. Arrastrable por cabecera.
+	Identidad: menu/<cat>/<mod>[/...].
 ]]
 
 local Renderer = plv_import("src/ui/Renderer.luau")
@@ -2179,8 +2201,11 @@ local mk = function(class, props)
 	return inst
 end
 
-local W, H = 560, 396
-local HEAD_H, TABS_H = 30, 26
+local W, H = 560, 436
+local TABS_H, TABS_GAP = 28, 6
+local HEAD_H = 30
+local BODY_Y = TABS_H + TABS_GAP + HEAD_H
+local BODY_H = H - BODY_Y
 local LEFT_W = 214
 
 local MenuWindow = {}
@@ -2192,13 +2217,17 @@ function MenuWindow.new(gui, host, opts)
 	self.host = host
 	self.gui = gui
 	self.tab = opts.tab
-	self.selected = nil -- módulo mostrado a la derecha
-	self.tabBtns = {} -- cat -> {btn, lbl, under}
-	self.rows = {} -- mod.id -> {row, tile, letter, dot}
-	self.onBindsChange = nil -- la setea Panel
+	self.selected = nil
+	self.tabBtns = {}
+	self.rows = {}
+	self.onTabChange = nil
 
 	local C = Theme.colors
 	local M = Styles.metrics
+
+	-- aura radiante (hermana, debajo del panel) ------------------------------
+	local aura = Renderer.aura(gui, "menu", C.accent)
+	self.aura = aura
 
 	local win = Renderer.tag(mk("Frame", {
 		Name = "Menu",
@@ -2209,92 +2238,135 @@ function MenuWindow.new(gui, host, opts)
 		Position = UDim2.new(0.5, 0, 0, Styles.metrics.barHeight + 10),
 		Visible = false,
 		ClipsDescendants = true,
+		ZIndex = 2,
 	}), "menu")
 	Renderer.corner(win, M.radius)
-	Renderer.edge(win, C.accentDim, 0.2) -- keyline ámbar: outline serio
+	Renderer.edge(win, C.accentDim, 0.2)
 	win.Parent = gui
 	self.instance = win
 
-	-- cabecera: título con gradiente · fecha a la derecha · arrastrable
-	local header = Renderer.tag(mk("Frame", {
-		BackgroundColor3 = c3(C.raised),
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, HEAD_H),
-	}), "menu/header")
-	header.Parent = win
-	local hc = Instance.new("UICorner")
-	hc.CornerRadius = UDim.new(0, M.radius)
-	hc.Parent = header
-	local capfix = mk("Frame", {
-		BackgroundColor3 = c3(C.raised),
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, M.radius),
-		Position = UDim2.new(0, 0, 1, -M.radius),
-	})
-	capfix.Parent = header
+	-- mármol: el fondo etéreo
+	Renderer.textureMarble(win, "menu/fondo", C.raised, 0.7)
 
-	local titulo = Renderer.label(header, "menu/header/titulo", "PolloV2", {
-		font = Styles.text.fontBar,
-		size = 13,
-		size2d = UDim2.new(0, 120, 1, 0),
-		pos = UDim2.new(0, 12, 0, 0),
-	})
-	Renderer.gradientText(titulo, C.bone, C.accent, 15)
-	Renderer.glow(titulo, C.accent, 0.8)
+	-- aura sigue a la ventana (drag + show/hide)
+	if aura then
+		local function sync()
+			aura.Position = win.Position
+			aura.Visible = win.Visible and win.AbsoluteSize.Y > 6
+		end
+		win:GetPropertyChangedSignal("Position"):Connect(sync)
+		win:GetPropertyChangedSignal("Visible"):Connect(sync)
+		sync()
+	end
 
-	Renderer.label(header, "menu/header/fecha", ("build · %02d/%02d/%d"):format(
-		tonumber(os.date("%d")), tonumber(os.date("%m")), tonumber(os.date("%Y"))
-	), {
-		font = Styles.text.fontBar,
-		size = 11,
-		color = C.ash,
-		size2d = UDim2.new(0, 200, 1, 0),
-		pos = UDim2.new(1, -208, 0, 0),
-		align = Enum.TextXAlignment.Right,
-	})
-
-	-- pelo ámbar bajo la cabecera
-	local headHair = Renderer.tag(mk("Frame", {
-		BackgroundColor3 = c3(C.accentDim),
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, 1),
-		Position = UDim2.new(0, 0, 1, -1),
-	}), "menu/header/linea")
-	headHair.Parent = header
-
-	Renderer.draggable(header, win)
-
-	-- tabs -----------------------------------------------------------------
+	-- tabs: CAJAS separadas arriba de todo ------------------------------------
 	local tabsRow = Renderer.tag(mk("Frame", {
 		BackgroundTransparency = 1,
 		Size = UDim2.new(1, -16, 0, TABS_H),
-		Position = UDim2.new(0, 8, 0, HEAD_H),
+		Position = UDim2.new(0, 8, 0, 0),
 	}), "menu/tabs")
 	local tl = Instance.new("UIListLayout")
 	tl.FillDirection = Enum.FillDirection.Horizontal
 	tl.SortOrder = Enum.SortOrder.LayoutOrder
-	tl.Padding = UDim.new(0, 4)
+	tl.Padding = UDim.new(0, 6)
 	tl.Parent = tabsRow
 	tabsRow.Parent = win
 
-	-- pelo de línea bajo tabs
-	local hairT = Renderer.tag(mk("Frame", {
-		BackgroundColor3 = c3(C.line),
+	-- cabecera: tres compartimentos con divisores verticales finos
+	local header = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, -16, 0, HEAD_H),
+		Position = UDim2.new(0, 8, 0, TABS_H + TABS_GAP),
+	}), "menu/header")
+	header.Parent = win
+	Renderer.corner(header, 6)
+	Renderer.edge(header, C.accentDim, 0.35)
+	-- pelo ámbar bajo la cabecera
+	local headHair = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.accent),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, 1),
-		Position = UDim2.new(0, 0, 0, HEAD_H + TABS_H),
-	}), "menu/tabs/linea")
-	hairT.Parent = win
+		Position = UDim2.new(0, 0, 1, -0),
+	}), "menu/header/linea")
+	headHair.Parent = header
 
-	-- cuerpo: lista izquierda · separador · opciones derecha -------------------
-	local bodyY = HEAD_H + TABS_H + 1
-	local bodyH = H - bodyY
+	local Icons = plv_import("src/ui/Icons.luau")
+
+	-- compartimento izquierdo: pollito + PolloV2
+	local headTitleX = 10
+	local chId = Icons.get("chicken")
+	if chId then
+		local ch = Renderer.tag(mk("ImageLabel", {
+			BackgroundTransparency = 1,
+			Image = chId,
+			Size = UDim2.fromOffset(15, 15),
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 8, 0.5, 0),
+			ScaleType = Enum.ScaleType.Fit,
+		}), "menu/header/pollo")
+		ch.Parent = header
+		headTitleX = 28
+	end
+	local titulo = Renderer.label(header, "menu/header/titulo", "PolloV2", {
+		font = Styles.text.fontBar,
+		size = 13,
+		size2d = UDim2.new(0, 130 - headTitleX, 1, 0),
+		pos = UDim2.new(0, headTitleX, 0, 0),
+	})
+	Renderer.gradientText(titulo, C.bone, C.cta, 15)
+	Renderer.glow(titulo, C.cta, 0.7)
+
+	local function divider(name, x)
+		local dv = Renderer.tag(mk("Frame", {
+			BackgroundColor3 = c3(C.line),
+			BorderSizePixel = 0,
+			Size = UDim2.new(0, 1, 1, -10),
+			Position = UDim2.new(0, x, 0, 5),
+		}), "menu/header/div/" .. name)
+		dv.Parent = header
+	end
+	divider("a", 134)
+	divider("b", W - 16 - 138)
+
+	-- compartimento central: fecha
+	Renderer.label(header, "menu/header/fecha", ("build — %02d/%02d/%d"):format(
+		tonumber(os.date("%d")), tonumber(os.date("%m")), tonumber(os.date("%Y"))
+	), {
+		font = Styles.text.fontBar,
+		size = 11,
+		color = C.silver,
+		size2d = UDim2.new(0, 180, 1, 0),
+		pos = UDim2.new(0, 144, 0, 0),
+	})
+
+	-- compartimento derecho: build + tema (segundo divisor a su izquierda)
+	local rightLbl = Renderer.label(header, "menu/header/build", "build · " .. Theme.label(Theme.current()):lower(), {
+		font = Styles.text.fontBar,
+		size = 11,
+		color = C.silver,
+		size2d = UDim2.new(0, 120, 1, 0),
+		pos = UDim2.new(1, -130, 0, 0),
+		align = Enum.TextXAlignment.Right,
+	})
+
+	Renderer.draggable(header, win)
+
+	-- cuerpo -----------------------------------------------------------------
+	local capL = Renderer.label(win, "menu/lista/caption", "M Ó D U L O S", {
+		font = Styles.text.fontBar,
+		size = 9,
+		color = C.silver,
+		size2d = UDim2.new(0, LEFT_W, 0, 12),
+		pos = UDim2.new(0, 16, 0, BODY_Y + 6),
+	})
+	Renderer.glow(capL, Renderer.NEON, 0.85)
 
 	local left = Renderer.tag(mk("ScrollingFrame", {
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Size = UDim2.new(0, LEFT_W, 0, bodyH - 30),
-		Position = UDim2.new(0, 8, 0, bodyY + 22),
+		Size = UDim2.new(0, LEFT_W, 0, BODY_H - 34),
+		Position = UDim2.new(0, 8, 0, BODY_Y + 24),
 		CanvasSize = UDim2.new(0, 0, 0, 0),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollBarThickness = 2,
@@ -2302,38 +2374,38 @@ function MenuWindow.new(gui, host, opts)
 	}), "menu/lista")
 	local ll = Instance.new("UIListLayout")
 	ll.SortOrder = Enum.SortOrder.LayoutOrder
-	ll.Padding = UDim.new(0, 4)
+	ll.Padding = UDim.new(0, 5)
 	ll.Parent = left
 	local lp = Instance.new("UIPadding")
 	lp.PaddingLeft = UDim.new(0, 4)
 	lp.PaddingRight = UDim.new(0, 6)
-	lp.PaddingTop = UDim.new(0, 4)
+	lp.PaddingTop = UDim.new(0, 2)
 	lp.PaddingBottom = UDim.new(0, 8)
 	lp.Parent = left
 	left.Parent = win
 
-	local capL = Renderer.label(win, "menu/lista/caption", "MÓDULOS", {
-		font = Styles.text.fontBar,
-		size = 9,
-		color = C.ash,
-		size2d = UDim2.new(0, LEFT_W, 0, 12),
-		pos = UDim2.new(0, 12, 0, bodyY + 2),
-	})
-	capL.TextColor3 = c3(C.ash)
-
-	local divider = Renderer.tag(mk("Frame", {
+	local dividerBody = Renderer.tag(mk("Frame", {
 		BackgroundColor3 = c3(C.line),
 		BorderSizePixel = 0,
-		Size = UDim2.new(0, 1, 0, bodyH - 22),
-		Position = UDim2.new(0, LEFT_W + 12, 0, bodyY + 14),
+		Size = UDim2.new(0, 1, 0, BODY_H - 26),
+		Position = UDim2.new(0, LEFT_W + 12, 0, BODY_Y + 16),
 	}), "menu/divisor")
-	divider.Parent = win
+	dividerBody.Parent = win
+
+	local capR = Renderer.label(win, "menu/opciones/caption", "A J U S T E S", {
+		font = Styles.text.fontBar,
+		size = 9,
+		color = C.silver,
+		size2d = UDim2.new(0, W - LEFT_W - 40, 0, 12),
+		pos = UDim2.new(0, LEFT_W + 24, 0, BODY_Y + 6),
+	})
+	Renderer.glow(capR, Renderer.NEON, 0.85)
 
 	local right = Renderer.tag(mk("ScrollingFrame", {
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Size = UDim2.new(0, W - LEFT_W - 40, 0, bodyH - 16),
-		Position = UDim2.new(0, LEFT_W + 20, 0, bodyY + 8),
+		Size = UDim2.new(0, W - LEFT_W - 44, 0, BODY_H - 34),
+		Position = UDim2.new(0, LEFT_W + 20, 0, BODY_Y + 24),
 		CanvasSize = UDim2.new(0, 0, 0, 0),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollBarThickness = 2,
@@ -2341,11 +2413,11 @@ function MenuWindow.new(gui, host, opts)
 	}), "menu/opciones")
 	local rl = Instance.new("UIListLayout")
 	rl.SortOrder = Enum.SortOrder.LayoutOrder
-	rl.Padding = UDim.new(0, 4)
+	rl.Padding = UDim.new(0, 6)
 	rl.Parent = right
 	local rp = Instance.new("UIPadding")
-	rp.PaddingRight = UDim.new(0, 6)
-	rp.PaddingTop = UDim.new(0, 4)
+	rp.PaddingRight = UDim.new(0, 8)
+	rp.PaddingTop = UDim.new(0, 2)
 	rp.PaddingBottom = UDim.new(0, 10)
 	rp.Parent = right
 	right.Parent = win
@@ -2353,11 +2425,9 @@ function MenuWindow.new(gui, host, opts)
 	self.left = left
 	self.right = right
 	self.tabsRow = tabsRow
-	self._listsPrepared = {}
-	self.bodyY = bodyY
-	self.bodyH = bodyH
+	self.header = header
+	self.headRight = rightLbl
 
-	-- suscripciones
 	self.detachEnabled = host.onEnabledChange(function(mod)
 		self:refreshRow(mod)
 	end)
@@ -2372,53 +2442,59 @@ function MenuWindow.new(gui, host, opts)
 	return self
 end
 
--- -- tabs ---------------------------------------------------------------------
+-- -- tabs: cajas con borde, activo = oro + aura --------------------------------
 
 function MenuWindow:buildTabs(categories)
 	local C = Theme.colors
 	for i, cat in ipairs(categories) do
-		local label = cat.label
-		local btnWrap = Renderer.tag(mk("TextButton", {
-			BackgroundTransparency = 1,
+		local path = "menu/tabs/" .. cat.id
+		local box = Renderer.tag(mk("TextButton", {
+			BackgroundColor3 = c3(C.raised),
+			BorderSizePixel = 0,
 			Text = "",
 			AutomaticSize = Enum.AutomaticSize.X,
 			Size = UDim2.new(0, 0, 1, 0),
 			LayoutOrder = i,
 			AutoButtonColor = false,
-		}), "menu/tabs/" .. cat.id)
+		}), path)
+		Renderer.corner(box, 6)
+		local boxEdge = Renderer.edge(box, C.line, 0.2)
 		local pad = Instance.new("UIPadding")
-		pad.PaddingLeft = UDim.new(0, 6)
-		pad.PaddingRight = UDim.new(0, 6)
-		pad.Parent = btnWrap
+		pad.PaddingLeft = UDim.new(0, 11)
+		pad.PaddingRight = UDim.new(0, 11)
+		pad.Parent = box
 
-		local lbl = Renderer.label(btnWrap, "menu/tabs/" .. cat.id .. "/t", label, {
+		local lbl = Renderer.label(box, path .. "/t", cat.label, {
 			font = Styles.text.fontBar,
 			size = 12,
-			color = C.bone,
-			size2d = UDim2.new(0, 0, 1, -2),
+			color = C.silver,
+			size2d = UDim2.new(0, 0, 1, 0),
 			pos = UDim2.new(0, 0, 0, 0),
 		})
 		lbl.AutomaticSize = Enum.AutomaticSize.X
 
-		local under = Renderer.tag(mk("Frame", {
-			BackgroundColor3 = c3(C.accent),
-			BorderSizePixel = 0,
-			Size = UDim2.new(1, 0, 0, 2),
-			Position = UDim2.new(0, 0, 1, -2),
+		-- herradura de luz: halo dorado que solo prende el tab activo
+		local haloWrap = Renderer.tag(mk("Frame", {
+			BackgroundTransparency = 1,
+			Size = UDim2.fromOffset(16, 16),
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 1, -4),
 			Visible = false,
-		}), "menu/tabs/" .. cat.id .. "/sub")
-		under.Parent = btnWrap
+			ZIndex = 5,
+		}), path .. "/aurora")
+		haloWrap.Parent = box
+		local halo = Renderer.dotHalo(haloWrap, path .. "/aurora", C.accent, 34)
 
-		btnWrap.Parent = self.tabsRow
-		btnWrap.Activated:Connect(function()
+		box.Parent = self.tabsRow
+		box.Activated:Connect(function()
 			if self.tab == cat.id then
-				self:close() -- segundo toque al tab activo = cerrar
+				self:close()
 			else
 				self:setTab(cat.id)
 				self:open()
 			end
 		end)
-		self.tabBtns[cat.id] = {btn = btnWrap, label = lbl, under = under, glow = nil}
+		self.tabBtns[cat.id] = {btn = box, label = lbl, edge = boxEdge, haloWrap = haloWrap, glow = nil}
 	end
 end
 
@@ -2428,10 +2504,12 @@ function MenuWindow:setTab(cat)
 	self.selected = nil
 	for id, t in pairs(self.tabBtns) do
 		local active = (id == cat)
-		t.label.TextColor3 = c3(active and C.accent or C.bone)
-		t.under.Visible = active
+		t.label.TextColor3 = c3(active and C.accent or C.silver)
+		t.edge.Color = c3(active and C.accent or C.line)
+		t.edge.Transparency = active and 0 or 0.2
+		t.haloWrap.Visible = active
 		if active and not t.glow then
-			t.glow = Renderer.glow(t.label, C.accent, 0.6)
+			t.glow = Renderer.glow(t.label, C.accent, 0.5)
 		elseif not active and t.glow then
 			t.glow:Destroy()
 			t.glow = nil
@@ -2443,7 +2521,7 @@ function MenuWindow:setTab(cat)
 	end
 end
 
--- -- lista izquierda --------------------------------------------------------------
+-- -- lista izquierda: filas-contenedor con punto dorado con halo -----------------
 
 function MenuWindow:fillList(cat)
 	local C = Theme.colors
@@ -2474,8 +2552,9 @@ function MenuWindow:fillList(cat)
 			AutoButtonColor = false,
 		}), path)
 		Renderer.corner(row, 5)
+		local rowEdge = Renderer.edge(row, C.line, 0.35)
 
-		-- recuadrito de KEYBIND: en blanco salvo que el usuario lo asigne
+		-- recuadro de keybind (vacío hasta que el usuario la grabe)
 		local tile = Renderer.tag(mk("TextButton", {
 			BackgroundColor3 = c3(C.panel),
 			BorderSizePixel = 0,
@@ -2483,15 +2562,14 @@ function MenuWindow:fillList(cat)
 			Size = UDim2.fromOffset(18, 18),
 			Position = UDim2.new(0, 5, 0.5, -9),
 			AutoButtonColor = false,
-			ZIndex = 2,
+			ZIndex = 3,
 		}), path .. "/tecla")
 		Renderer.corner(tile, 5)
-		local ts = Renderer.edge(tile)
-		ts.Transparency = 0.45
+		Renderer.edge(tile, C.silver, 0.4)
 		local letter = Renderer.label(tile, path .. "/tecla/l", mod.bind and tostring(mod.bind):upper():sub(1, 2) or "", {
 			font = Styles.text.fontBar,
 			size = 10,
-			color = C.ash,
+			color = C.silver,
 			size2d = UDim2.new(1, 0, 1, 0),
 			align = Enum.TextXAlignment.Center,
 		})
@@ -2499,31 +2577,40 @@ function MenuWindow:fillList(cat)
 
 		Renderer.label(row, path .. "/titulo", mod.title or mod.id, {
 			size = Styles.text.small,
-			size2d = UDim2.new(1, -(32 + 44), 1, 0),
+			size2d = UDim2.new(1, -(32 + 30), 1, 0),
 			pos = UDim2.new(0, 32, 0, 0),
 			truncate = true,
 		})
 
+		-- indicador activo: punto dorado con halo (no un check)
 		local dot = Renderer.tag(mk("Frame", {
 			BackgroundColor3 = c3(C.accent),
 			BorderSizePixel = 0,
-			Size = UDim2.fromOffset(6, 6),
-			Position = UDim2.new(1, -14, 0.5, -3),
+			Size = UDim2.fromOffset(7, 7),
+			AnchorPoint = Vector2.new(0.5, 1),
+			Position = UDim2.new(1, -14, 0.5, 4),
 			Visible = host.isEnabled(mod),
 		}), path .. "/estado")
-		Renderer.corner(dot, 3)
+		Renderer.corner(dot, 4)
 		dot.Parent = row
+		Renderer.dotHalo(dot, path .. "/estado", C.accent, 20)
 
 		row.Parent = self.left
-		self.rows[mod.id] = {row = row, tile = tile, letter = letter, dot = dot, mod = mod}
+		self.rows[mod.id] = {row = row, tile = tile, letter = letter, dot = dot, edge = rowEdge, mod = mod}
 
-		-- tap en la fila: selecciona (opciones a la derecha)
 		row.Activated:Connect(function()
 			self:select(mod)
 		end)
-		-- tap en el recuadrito: GRABAR keybind (el usuario pone su letra)
 		tile.Activated:Connect(function()
 			host.startBind(mod)
+		end)
+		row.MouseEnter:Connect(function()
+			rowEdge.Transparency = 0.1
+		end)
+		row.MouseLeave:Connect(function()
+			if not (self.selected and self.selected == mod) then
+				rowEdge.Transparency = 0.35
+			end
 		end)
 	end
 
@@ -2534,17 +2621,16 @@ function MenuWindow:fillList(cat)
 	end
 end
 
-function MenuWindow:select(mod, silent)
+function MenuWindow:select(mod, _silent)
 	local C = Theme.colors
 	self.selected = mod
 	for id, r in pairs(self.rows) do
 		local sel = (mod and id == mod.id)
 		TweenService:Create(r.row, TweenInfo.new(0.1), {BackgroundColor3 = c3(sel and C.line or C.raised)}):Play()
+		r.edge.Color = c3(sel and C.accent or C.line)
+		r.edge.Transparency = sel and 0.05 or 0.35
 	end
 	self:fillOptions(mod)
-	if not silent then
-		-- feedback: parpadeo sutil en el borde de la fila
-	end
 end
 
 function MenuWindow:refreshRow(mod)
@@ -2560,11 +2646,48 @@ function MenuWindow:refreshBinds()
 	for _, r in pairs(self.rows) do
 		local recording = self.host.recording == r.mod
 		r.letter.Text = recording and "…" or (r.mod.bind and tostring(r.mod.bind):upper():sub(1, 2) or "")
-		r.letter.TextColor3 = c3(recording and C.accent or C.ash)
+		r.letter.TextColor3 = c3(recording and C.accent or C.silver)
 	end
 end
 
--- -- columna derecha: opciones del seleccionado ----------------------------------
+-- -- derecha: groupbox con la etiqueta en el borde (Alpine) --------------------
+
+function MenuWindow:section(parent, path, title, order)
+	local C = Theme.colors
+	local box = Renderer.tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		LayoutOrder = order,
+	}), path)
+	Renderer.corner(box, 6)
+	Renderer.edge(box, C.accentDim, 0.45)
+	local bl = Instance.new("UIListLayout")
+	bl.SortOrder = Enum.SortOrder.LayoutOrder
+	bl.Padding = UDim.new(0, 4)
+	bl.Parent = box
+	local bp = Instance.new("UIPadding")
+	bp.PaddingLeft = UDim.new(0, 10)
+	bp.PaddingRight = UDim.new(0, 10)
+	bp.PaddingTop = UDim.new(0, 8)
+	bp.PaddingBottom = UDim.new(0, 10)
+	bp.Parent = box
+	-- etiqueta montada en el borde superior (el sello de la referencia)
+	local tagLbl = Renderer.label(box, path .. "/cap", title:upper(), {
+		font = Styles.text.fontBar,
+		size = 9,
+		color = C.silver,
+		size2d = UDim2.new(0, 120, 0, 10),
+		pos = UDim2.new(0, 8, 0, -5),
+	})
+	tagLbl.BackgroundTransparency = 0
+	tagLbl.BackgroundColor3 = c3(C.panel)
+	tagLbl.LayoutOrder = 0
+	Renderer.glow(tagLbl, Renderer.NEON, 0.85)
+	box.Parent = parent
+	return box
+end
 
 function MenuWindow:fillOptions(mod)
 	local C = Theme.colors
@@ -2582,7 +2705,7 @@ function MenuWindow:fillOptions(mod)
 
 	local path = "menu/" .. (mod.category or "misc") .. "/" .. mod.id .. "/ops"
 
-	-- cabecera del módulo + toggle maestro
+	-- cabecera del módulo + toggle maestro dorado
 	local rowHead = Renderer.tag(mk("Frame", {
 		BackgroundTransparency = 1,
 		Size = UDim2.new(1, 0, 0, 26),
@@ -2596,7 +2719,7 @@ function MenuWindow:fillOptions(mod)
 		truncate = true,
 	})
 	if self.host.isEnabled(mod) then
-		Renderer.glow(lbl, C.accent, 0.75)
+		Renderer.glow(lbl, C.accent, 0.6)
 	end
 	local toggleApi = Renderer.toggle(rowHead, path .. "/toggle", {id = "mastertoggle", kind = "toggle", label = ""}, function()
 		return host.isEnabled(mod)
@@ -2616,43 +2739,43 @@ function MenuWindow:fillOptions(mod)
 	if #spec == 0 then
 		local n = Renderer.note(self.right, path .. "/sinop", {id = "sinop", kind = "note", text = "Este módulo no tiene opciones."})
 		n.instance.LayoutOrder = 3
+		return
 	end
 
-	-- groupbox: caja con keyline ámbar + etiqueta en caps — el sello Alpine
-	local box = Renderer.tag(mk("Frame", {
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		LayoutOrder = 10,
-	}), path .. "/groupbox")
-	Renderer.corner(box, 6)
-	Renderer.edge(box, C.accentDim, 0.45)
-	local bl = Instance.new("UIListLayout")
-	bl.SortOrder = Enum.SortOrder.LayoutOrder
-	bl.Padding = UDim.new(0, 4)
-	bl.Parent = box
-	local bp = Instance.new("UIPadding")
-	bp.PaddingLeft = UDim.new(0, 10)
-	bp.PaddingRight = UDim.new(0, 10)
-	bp.PaddingTop = UDim.new(0, 6)
-	bp.PaddingBottom = UDim.new(0, 10)
-	bp.Parent = box
-	local cap = Renderer.label(box, path .. "/groupbox/cap", "O P C I O N E S", {
-		font = Styles.text.fontBar,
-		size = 9,
-		color = C.ash,
-		size2d = UDim2.new(1, 0, 0, 12),
-		pos = UDim2.new(0, 0, 0, 0),
-		truncate = true,
-	})
-	cap.LayoutOrder = 0
-	box.Parent = self.right
+	-- nodos sueltos → caja "Opciones"; groups → una caja por group
+	local loose = {}
+	local groups = {}
+	for _, node in ipairs(spec) do
+		if node.kind == "group" then
+			table.insert(groups, node)
+		else
+			table.insert(loose, node)
+		end
+	end
 
-	for i, node in ipairs(spec) do
-		local api = Renderer.node(box, path .. "/" .. node.id, node, {host = host, mod = mod})
-		if api and api.instance then
-			api.instance.LayoutOrder = i
+	local order = 10
+	local function put(nodes, box)
+		for i, node in ipairs(nodes) do
+			local api = Renderer.node(box, path .. "/" .. node.id, node, {host = host, mod = mod})
+			if api and api.instance then
+				api.instance.LayoutOrder = i + 1
+			end
+		end
+	end
+
+	if #loose > 0 then
+		local box = self:section(self.right, path .. "/opcs", "Opciones", order)
+		order = order + 1
+		put(loose, box)
+	end
+	for _, group in ipairs(groups) do
+		local box = self:section(self.right, path .. "/" .. group.id, group.label or group.id, order)
+		order = order + 1
+		for i, child in ipairs(group.children or {}) do
+			local api = Renderer.node(box, path .. "/" .. group.id .. "/" .. child.id, child, {host = host, mod = mod})
+			if api and api.instance then
+				api.instance.LayoutOrder = i + 1
+			end
 		end
 	end
 end
@@ -3952,6 +4075,71 @@ function Renderer.iconImg(parent, path, iconId, tintColor, size)
 	return img
 end
 
+--- Mármol etéreo: la textura va tintada del color de superficie (multiplica:
+--- el sprite es casi-blanco) y queda DEBAJO de todo el contenido (ZIndex 0
+--- con ZIndexBehavior Sibling: el menor de los hermanos pinta primero).
+function Renderer.textureMarble(parent, path, tint, transparency)
+	local Icons = plv_import("src/ui/Icons.luau")
+	local id = Icons.get("marble")
+	if not id then
+		return nil
+	end
+	local img = tag(mk("ImageLabel", {
+		BackgroundTransparency = 1,
+		Image = id,
+		ImageColor3 = c3(tint),
+		ImageTransparency = transparency or 0.72,
+		Size = UDim2.new(1, 0, 1, 0),
+		ScaleType = Enum.ScaleType.Crop,
+		ZIndex = 0,
+	}), path .. "/marmol")
+	img.Parent = parent
+	return img
+end
+
+--- Aura radiante detrás de una ventana: SPRITE HERMANO (el contenido de
+--- un hermano nunca pasa por debajo del fondo del otro con Sibling, así
+--- que la crea el caller como hijo del GUI y la mantiene en posición).
+function Renderer.aura(gui, path, color)
+	local Icons = plv_import("src/ui/Icons.luau")
+	local id = Icons.get("glow")
+	if not id then
+		return nil
+	end
+	local img = tag(mk("ImageLabel", {
+		BackgroundTransparency = 1,
+		Image = id,
+		ImageColor3 = c3(color),
+		ImageTransparency = 0.55,
+		Size = UDim2.new(1, 120, 1, 120),
+		Position = UDim2.fromScale(0.5, 0.5),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		ZIndex = 1,
+		Visible = false,
+	}), path .. "/aura")
+	img.Parent = gui
+	return img
+end
+
+--- Halo de energía alrededor de un punto/ícono (anillo con centro libre).
+function Renderer.dotHalo(parent, path, color, size)
+	local Icons = plv_import("src/ui/Icons.luau")
+	local id = Icons.get("dotglow")
+	if not id then
+		return nil
+	end
+	local img = tag(mk("ImageLabel", {
+		BackgroundTransparency = 1,
+		Image = id,
+		ImageColor3 = c3(color),
+		Size = UDim2.fromOffset(size or 20, size or 20),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+	}), path .. "/halo")
+	img.Parent = parent
+	return img
+end
+
 ------------------------------------------------------------- conexiones
 
 -- Las conexiones a servicios globales (UserInputService) sobrevivirían a un
@@ -4585,19 +4773,29 @@ end
 
 --- button → ejecuta node.onPress().
 function Renderer.button(parent, path, node)
+	-- regla de la casa: los botones son NARANJAS o BLANCOS (cta del tema)
 	local btn = tag(mk("TextButton", {
-		BackgroundColor3 = c3(C.raised),
+		BackgroundColor3 = c3(C.panel),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, Styles.metrics.controlHeight),
-		Font = FONT_BOLD,
+		Font = Enum.Font[Styles.text.fontBar],
 		TextSize = Styles.text.size,
-		TextColor3 = c3(C.bone),
+		TextColor3 = c3(C.cta),
 		Text = node.label or node.id,
 	}), path)
 	corner(btn)
-	edge(btn)
-	Renderer.juice(btn, {rest = C.raised, hover = C.line})
+	local btnEdge = edge(btn, C.cta, 0.3)
+	Renderer.glow(btn, C.cta, 0.82)
 	btn.Parent = parent
+
+	btn.MouseEnter:Connect(function()
+		btnEdge.Transparency = 0.05
+		btn.BackgroundColor3 = c3(C.raised)
+	end)
+	btn.MouseLeave:Connect(function()
+		btnEdge.Transparency = 0.3
+		btn.BackgroundColor3 = c3(C.panel)
+	end)
 
 	btn.Activated:Connect(function()
 		if node.onPress then
@@ -4896,17 +5094,17 @@ Tools.EXTERNALS = {
 	dex = {
 		label = "Dex",
 		snippet = [[loadstring(game:HttpGet("https://github.com/Tesker-103/DexRecontinued/releases/latest/download/out.lua"))()]],
-		guiNames = {"dexnew", "dexstorage"},
+		guiNames = {"dex"},
 	},
 	yield = {
 		label = "Inf Yield",
 		snippet = [[loadstring(game:HttpGet('https://raw.githubusercontent.com/DarkNetworks/Infinite-Yield/main/latest.lua'))()]],
-		guiNames = {"iy" .. "_gui", "infiniteyield", "iy_gui"},
+		guiNames = {"iy", "yield"},
 	},
 	hydroxide = {
 		label = "Hydroxide",
 		snippet = [[local function w(p) return loadstring(game:HttpGet(("https://raw.githubusercontent.com/Upbolt/Hydroxide/revision/%s.lua"):format(p)), p .. ".lua")() end  w("init")  w("ui/main")]],
-		guiNames = {"hydroxide", "remote spy", "remotespy"},
+		guiNames = {"hydroxide", "hydro"},
 	},
 }
 
@@ -4961,28 +5159,45 @@ function Tools.desinject(key)
 	if not info then
 		return false
 	end
-	local root = hui()
 	local closed = 0
-	for _, ch in ipairs(root:GetChildren()) do
-		if ch.Name ~= "PolloV2" and (ch:IsA("ScreenGui") or ch:IsA("ScreenGui")) then
-			local n = ch.Name:lower()
-			local hit = info.before[ch.Name] ~= true
-			for _, marker in ipairs(Tools.EXTERNALS[key].guiNames) do
-				if n:find(marker, 1, true) then
-					hit = true
-					break
+	-- barrido PROFUNDO: Dex a veces deja sus GUI anidadas/raros; tocamos
+	-- con la podadora todo top-level sospechoso que no sea nuestro
+	local roots = {hui()}
+	pcall(function()
+		table.insert(roots, game:GetService("CoreGui"))
+	end)
+	pcall(function()
+		table.insert(roots, game:GetService("Players").LocalPlayer:FindFirstChild("PlayerGui"))
+	end)
+	local seenKill = {}
+	for _, root in ipairs(roots) do
+		if root then
+			for _, ch in ipairs(root:GetChildren()) do
+				if ch.Name ~= "PolloV2" and (ch:IsA("ScreenGui") or ch:IsA("Folder") or ch:IsA("Model")) and not seenKill[ch] then
+					local n = ch.Name:lower()
+					local hit = info.before[ch.Name] ~= true
+					-- Dex: dexnew, dexnewstorage, dexinput…; habitual match por substring
+					local markers = Tools.EXTERNALS[key].guiNames
+					for _, marker in ipairs(markers) do
+						if n:find(marker, 1, true) then
+							hit = true
+							break
+						end
+					end
+					if hit then
+						seenKill[ch] = true
+						pcall(function()
+							ch.Enabled = false
+							ch:Destroy()
+						end)
+						closed = closed + 1
+					end
 				end
-			end
-			if hit then
-				pcall(function()
-					ch:Destroy()
-				end)
-				closed = closed + 1
 			end
 		end
 	end
 	Tools.launched[key] = nil
-	print("[PolloV2] " .. Tools.EXTERNALS[key].label .. ": GUI cerrada (" .. closed .. "). Aviso: hooks internos del script pueden seguir vivos — la desincarga total no existe para runtimes inyectados.")
+	print("[PolloV2] " .. Tools.EXTERNALS[key].label .. ": GUI cerrada (" .. closed .. " objetos). Aviso: los hooks internos pueden quedar vivos — desincarga total = reiniciar el juego.")
 	return true
 end
 
@@ -5030,7 +5245,7 @@ function Tools.active(content)
 		})
 
 		local btn = Renderer.tag(mk("TextButton", {
-			BackgroundColor3 = c3(Tools.isActive(key) and C.danger or C.line),
+			BackgroundColor3 = c3(Tools.isActive(key) and C.cta or C.line),
 			BorderSizePixel = 0,
 			Text = "",
 			Size = UDim2.new(0, 86, 0, 22),
@@ -5042,7 +5257,7 @@ function Tools.active(content)
 		local btnLbl = Renderer.label(btn, path .. "/btn/t", Tools.isActive(key) and "Desinyectar" or "—", {
 			font = Styles.text.fontBar,
 			size = 11,
-			color = Tools.isActive(key) and C.raised or C.ash,
+			color = Tools.isActive(key) and (Theme.current() == "angelico" and C.bone or C.panel) or C.ash,
 			size2d = UDim2.new(1, 0, 1, 0),
 			align = Enum.TextXAlignment.Center,
 		})

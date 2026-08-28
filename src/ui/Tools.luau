@@ -89,17 +89,17 @@ Tools.EXTERNALS = {
 	dex = {
 		label = "Dex",
 		snippet = [[loadstring(game:HttpGet("https://github.com/Tesker-103/DexRecontinued/releases/latest/download/out.lua"))()]],
-		guiNames = {"dexnew", "dexstorage"},
+		guiNames = {"dex"},
 	},
 	yield = {
 		label = "Inf Yield",
 		snippet = [[loadstring(game:HttpGet('https://raw.githubusercontent.com/DarkNetworks/Infinite-Yield/main/latest.lua'))()]],
-		guiNames = {"iy" .. "_gui", "infiniteyield", "iy_gui"},
+		guiNames = {"iy", "yield"},
 	},
 	hydroxide = {
 		label = "Hydroxide",
 		snippet = [[local function w(p) return loadstring(game:HttpGet(("https://raw.githubusercontent.com/Upbolt/Hydroxide/revision/%s.lua"):format(p)), p .. ".lua")() end  w("init")  w("ui/main")]],
-		guiNames = {"hydroxide", "remote spy", "remotespy"},
+		guiNames = {"hydroxide", "hydro"},
 	},
 }
 
@@ -154,28 +154,45 @@ function Tools.desinject(key)
 	if not info then
 		return false
 	end
-	local root = hui()
 	local closed = 0
-	for _, ch in ipairs(root:GetChildren()) do
-		if ch.Name ~= "PolloV2" and (ch:IsA("ScreenGui") or ch:IsA("ScreenGui")) then
-			local n = ch.Name:lower()
-			local hit = info.before[ch.Name] ~= true
-			for _, marker in ipairs(Tools.EXTERNALS[key].guiNames) do
-				if n:find(marker, 1, true) then
-					hit = true
-					break
+	-- barrido PROFUNDO: Dex a veces deja sus GUI anidadas/raros; tocamos
+	-- con la podadora todo top-level sospechoso que no sea nuestro
+	local roots = {hui()}
+	pcall(function()
+		table.insert(roots, game:GetService("CoreGui"))
+	end)
+	pcall(function()
+		table.insert(roots, game:GetService("Players").LocalPlayer:FindFirstChild("PlayerGui"))
+	end)
+	local seenKill = {}
+	for _, root in ipairs(roots) do
+		if root then
+			for _, ch in ipairs(root:GetChildren()) do
+				if ch.Name ~= "PolloV2" and (ch:IsA("ScreenGui") or ch:IsA("Folder") or ch:IsA("Model")) and not seenKill[ch] then
+					local n = ch.Name:lower()
+					local hit = info.before[ch.Name] ~= true
+					-- Dex: dexnew, dexnewstorage, dexinput…; habitual match por substring
+					local markers = Tools.EXTERNALS[key].guiNames
+					for _, marker in ipairs(markers) do
+						if n:find(marker, 1, true) then
+							hit = true
+							break
+						end
+					end
+					if hit then
+						seenKill[ch] = true
+						pcall(function()
+							ch.Enabled = false
+							ch:Destroy()
+						end)
+						closed = closed + 1
+					end
 				end
-			end
-			if hit then
-				pcall(function()
-					ch:Destroy()
-				end)
-				closed = closed + 1
 			end
 		end
 	end
 	Tools.launched[key] = nil
-	print("[PolloV2] " .. Tools.EXTERNALS[key].label .. ": GUI cerrada (" .. closed .. "). Aviso: hooks internos del script pueden seguir vivos — la desincarga total no existe para runtimes inyectados.")
+	print("[PolloV2] " .. Tools.EXTERNALS[key].label .. ": GUI cerrada (" .. closed .. " objetos). Aviso: los hooks internos pueden quedar vivos — desincarga total = reiniciar el juego.")
 	return true
 end
 
@@ -223,7 +240,7 @@ function Tools.active(content)
 		})
 
 		local btn = Renderer.tag(mk("TextButton", {
-			BackgroundColor3 = c3(Tools.isActive(key) and C.danger or C.line),
+			BackgroundColor3 = c3(Tools.isActive(key) and C.cta or C.line),
 			BorderSizePixel = 0,
 			Text = "",
 			Size = UDim2.new(0, 86, 0, 22),
@@ -235,7 +252,7 @@ function Tools.active(content)
 		local btnLbl = Renderer.label(btn, path .. "/btn/t", Tools.isActive(key) and "Desinyectar" or "—", {
 			font = Styles.text.fontBar,
 			size = 11,
-			color = Tools.isActive(key) and C.raised or C.ash,
+			color = Tools.isActive(key) and (Theme.current() == "angelico" and C.bone or C.panel) or C.ash,
 			size2d = UDim2.new(1, 0, 1, 0),
 			align = Enum.TextXAlignment.Center,
 		})

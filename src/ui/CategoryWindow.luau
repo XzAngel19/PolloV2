@@ -56,6 +56,19 @@ function CategoryWindow.new(gui, opts)
 	Renderer.corner(win)
 	Renderer.edge(win, C.accentDim, 0.35) -- keyline con carácter (outlines serias)
 	win.Parent = gui
+
+	-- celestial: mármol dentro + aura dorada fuera, siguiendo al drag
+	Renderer.textureMarble(win, chrome .. "/fondo", C.raised, 0.74)
+	local auraWin = Renderer.aura(gui, chrome, C.accent)
+	if auraWin then
+		local function sync()
+			auraWin.Position = win.Position
+			auraWin.Visible = win.Visible
+		end
+		win:GetPropertyChangedSignal("Position"):Connect(sync)
+		win:GetPropertyChangedSignal("Visible"):Connect(sync)
+		sync()
+	end
 	self.instance = win
 
 	-- header: título + ×; arrastrable

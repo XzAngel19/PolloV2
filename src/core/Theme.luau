@@ -29,6 +29,8 @@ local nocturno = {}
 for k, v in pairs(Styles.colors) do
 	nocturno[k] = v
 end
+nocturno.cta = "EDEDEF"    -- en nocturno los botones son BLANCOS
+nocturno.silver = "9FB3C8"
 
 --[[
 	Angelico — luz sin #FFFFFF:
@@ -47,6 +49,8 @@ local angelico = {
 	accentDim = "B45309",
 	danger = "E11D48",
 	success = "059669",
+	cta = "F59E0B",    -- botones: NARANJA (regla del usuario)
+	silver = "9FB3C8", -- inactivos: plata azulada fría
 }
 
 Theme.palettes = {

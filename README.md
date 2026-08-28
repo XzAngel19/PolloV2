@@ -30,22 +30,27 @@ Sin red, un solo archivo: pegar entero [`dist/bundle.lua`](dist/bundle.lua).
   de la marca** (`assets/`, propios), el texto en reposo va con
   **halo neón blanco** y el abierto brilla
   **ámbar neon**; todas las ventanas llevan **keyline ámbar** —
-  outline serio estilo la referencia), y a la derecha el cambio de
+  outline serio estilo la referencia; **los botones son SIEMPRE naranjas
+  o blancos** (token `cta` del tema)), y a la derecha el cambio de
   **tema** y el **reloj con fecha** en una línea
 - **Buscar** (o **Ctrl+K**) no abre ventana: se vuelve una **barra de
   búsqueda dentro de la barra** (Esc o segundo toque la cierra) con un
   dropdown fino de resultados — click y prendés/apagás ahí mismo
-- **El menú es UNA ventana compuesta** estilo Alpine: tabs por categoría
-  arriba (activo ámbar con subrayado), lista de módulos a la izquierda
-  (caption MÓDULOS), **opciones a la derecha dentro de un groupbox** con
-  keyline ámbar + etiqueta O P C I O N E S. Tocar la categoría salta a su
-  tab; el item/tab activo sirve de interruptor (sin ×)
+- **El menú es UNA ventana compuesta** — artefacto celestial: **aura
+  dorada radiante** detrás del panel, **mármol etéreo** bajo el contenido,
+  **tabs como cajas** con borde arriba (activo = oro + herradura de luz,
+  inactivo = plata azulada), cabecera en **tres compartimentos** (marca /
+  build+fecha / build+tema), lista de módulos con punto dorado con halo
+  (no checkbox), y a la derecha los **groupbox** con la etiqueta montada
+  en el borde. Sin ×; arrastrable. Los sprites (`glow/dotglow/marble`)
+  son propios y tintables por tema
 - Las ventanitas flotantes: **Pegatinas** y **Temas** (galería con
   muestra) caen bajo su item, arrastrables. **Dex** e **Yield** ejecutan
   directo los scripts de siempre (Dex Recontinued / Infinite Yield /
-  **Hydroxide** vía `loadstring`, con pcall y aviso en consola). La
-  ventana **Active** dice qué hay inyectado y permite **desinyectar**
-  (best-effort: cierra sus GUIs; los hooks internos pueden seguir vivos)
+  **Hydroxide** vía `loadstring`, con pcall y aviso en consola). La ventana **Active** dice qué hay inyectado y permite **desinyectar**
+  con podadora profunda por substring (`dex`, `iy/yield`, `hydro`) sobre
+  CoreGui/gethui/PlayerGui — cierra hasta las GUI raras (Dex dejaba
+  restos); hooks internos pueden seguir vivos, eso vive en el ejecutor
 - Fila de módulo: el recuadrito es la **letra del keybind** — **en blanco
   por defecto**: clickealo y pulsá una tecla para grabarlo de verdad (**Esc
   limpia**); las binds solo funcionan si las pusiste vos
