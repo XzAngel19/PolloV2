@@ -31,7 +31,9 @@ end
 local CategoryWindow = {}
 CategoryWindow.__index = CategoryWindow
 
---- opts: {id, label, width?, populate(content, scope), onClose(win)}
+--- opts: {id, label, width?, populate(content, scope, query), onClose(win),
+---         searchable?, searchPlaceholder?, searchChanged(win, text)?
+---       }
 function CategoryWindow.new(gui, opts)
 	local self = setmetatable({}, CategoryWindow)
 	local M = Styles.metrics
@@ -40,6 +42,7 @@ function CategoryWindow.new(gui, opts)
 	self.id = opts.id
 	self.scope = "win:" .. opts.id
 	self.width = opts.width or M.windowWidth
+	self.query = ""
 
 	local chrome = "window/" .. opts.id
 
@@ -125,6 +128,35 @@ function CategoryWindow.new(gui, opts)
 	self.content = content
 	self.layout = layout
 
+	-- caja de búsqueda interna (la ventana de Buscar la usa)
+	if opts.searchable then
+		local box = Renderer.tag(mk("TextBox", {
+			BackgroundColor3 = c3(C.raised),
+			BorderSizePixel = 0,
+			Size = UDim2.new(1, 0, 0, 26),
+			Font = Enum.Font[Styles.text.font],
+			TextSize = Styles.text.dim,
+			TextColor3 = c3(C.bone),
+			PlaceholderColor3 = c3(C.ash),
+			PlaceholderText = opts.searchPlaceholder or "Escribí para filtrar…",
+			Text = "",
+			ClearTextOnFocus = false,
+			LayoutOrder = -1,
+		}), "window/" .. opts.id .. "/buscarbox")
+		Renderer.corner(box, 6)
+		local bpad = Instance.new("UIPadding")
+		bpad.PaddingLeft = UDim.new(0, 8)
+		bpad.Parent = box
+		box.Parent = content
+		self.searchBox = box
+		box:GetPropertyChangedSignal("Text"):Connect(function()
+			self.query = box.Text
+			if self.opts.searchChanged then
+				self.opts.searchChanged(self, box.Text)
+			end
+		end)
+	end
+
 	local function fit()
 		local used = self.layout.AbsoluteContentSize.Y
 		local h = math.clamp(used + 10, 60, Styles.metrics.windowMaxHeight)
@@ -141,7 +173,7 @@ function CategoryWindow.new(gui, opts)
 	Renderer.draggable(header, win)
 
 	if opts.populate then
-		opts.populate(content, self.scope)
+		opts.populate(content, self.scope, "")
 	end
 	return self
 end
@@ -154,7 +186,7 @@ function CategoryWindow:repopulate()
 		end
 	end
 	if self.opts.populate then
-		self.opts.populate(self.content, self.scope)
+		self.opts.populate(self.content, self.scope, self.query or "")
 	end
 	self._fit()
 end
@@ -172,6 +204,12 @@ function CategoryWindow:unroll()
 		end
 	end)
 	t:Play()
+end
+
+function CategoryWindow:focusSearchBox()
+	if self.searchBox then
+		self.searchBox:CaptureFocus()
+	end
 end
 
 function CategoryWindow:focus()

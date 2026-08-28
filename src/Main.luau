@@ -249,8 +249,8 @@ function Main.start()
 		gui:Destroy()
 	end
 
-	print("[PolloV2] listo — riel + ventanas por categoría + pegatinas + mundo.")
-	print("[PolloV2] RightShift/logo: abrir · Ctrl+K: buscar · fila: activa · +: opciones en línea · » en el pie del riel: cambiar tema.")
+	print("[PolloV2] listo — barra superior + ventanas por categoría + pegatinas + mundo.")
+	print("[PolloV2] RightShift/logo: abrir · Ctrl+K: buscar · fila: activa · +: opciones en línea · punto dorado de la barra: cambiar tema.")
 	if #errors > 0 then
 		warn(("[PolloV2] %d problema(s) de spec rechazados (ver arriba)."):format(#errors))
 	end

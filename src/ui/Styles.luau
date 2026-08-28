@@ -46,11 +46,8 @@ Styles.accents = {
 
 -- Métrica del sistema. Tamaños escritos a mano en otro archivo = bug.
 Styles.metrics = {
-	-- riel principal: compacto, fijo, siempre cabe a la izquierda
-	railWidth = 232,
-	railHeightScale = 0.82, -- del alto del viewport
-	railMaxHeight = 680,
-	railMinHeight = 360,
+	-- barra superior: fina, a todo lo ancho, siempre visible arriba
+	barHeight = 46,
 	-- ventanas flotantes (categorías, buscador, pegatinas): densas,
 	-- infinitas, arrastrables a cualquier lado
 	windowWidth = 264,

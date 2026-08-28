@@ -20,17 +20,19 @@ loadstring(game:HttpGet(
 
 Sin red, un solo archivo: pegar entero [`dist/bundle.lua`](dist/bundle.lua).
 
-- **RightShift** o el logo → abrir/cerrar (desenrollado de 150 ms)
-- El panel abre **grande, al centro** (78% de la pantalla) y se
-  **redimensiona** del agarre de la esquina + se **arrastra** de la barra
-- **Ctrl+K** → buscar
-- Grid de **tarjetas**: el toggle activa · click en la tarjeta (o **+**)
-  despliega las opciones **en línea**, sin ventanas por módulo
-- Las únicas ventanas flotantes son de **categoría** (botón **»** en la
-  cabecera): se despegan y se arrastran a cualquier lado
-- **Tabs** arriba (Todo / categoría / Pegatinas) + búsqueda combinada
-- **Pegatinas**: reloj, fecha, FPS, posición y módulos activos — tarjetas
-  arrastrables que viven fuera del menú
+- **RightShift** o el logo → abrir/cerrar: **todo el menú es una barra
+  fina arriba de la pantalla** que se desliza (140 ms)
+- **Barra superior**: rombo ámbar + título, **categorías en línea**
+  (click → su ventana **cae debajo del item** y queda arrastrable a
+  cualquier lado; el item abierto se pinta **dorado**), y a la derecha el
+  cambio de **tema** y el **reloj con fecha**
+- **Ctrl+K** o el item **Buscar** → ventana con caja de filtro ya enfocada
+- Fila de módulo **densa**: icono de monograma, toggle a la derecha, y
+  **+** despliega las opciones **en línea** bajo la fila — sin ventanas por
+  módulo; las únicas ventanas flotantes son de **categoría** / Buscar /
+  Pegatinas, arrastrables sin límite
+- **Pegatinas**: reloj, fecha, FPS, posición, ping, sesión y módulos
+  activos — tarjetas arrastrables que viven fuera de la barra
 - **Mundo** (categoría nueva): **Filtros** (presets + sliders, restaura al
   apagar) y **Cielo** custom por asset ids. Todo client-side. El plan de
   packs y cielos curados está en
@@ -41,10 +43,11 @@ Sin red, un solo archivo: pegar entero [`dist/bundle.lua`](dist/bundle.lua).
 
 ## Temas
 
-El pie del riel cambia de tema con un click: **Angélico** (marfil + ámbar,
-el default pedido) y **Nocturno** (el oscuro curado del doc). El estado del
-menú sobrevive al cambio. Todo pasa por `src/core/Theme.luau` — el tema es
-dato, y el gate de paleta lo vigila igual (nunca `#FFFFFF`).
+El **punto dorado de la barra** cambia de tema con un click: **Angélico**
+(marfil + ámbar, el default pedido) y **Nocturno** (el oscuro curado del
+doc). El estado del menú sobrevive al cambio. Todo pasa por
+`src/core/Theme.luau` — el tema es dato, y el gate de paleta lo vigila
+igual (nunca `#FFFFFF`).
 
 ## Escribir un módulo
 
