@@ -47,7 +47,7 @@ Styles.accents = {
 -- Métrica del sistema. Tamaños escritos a mano en otro archivo = bug.
 Styles.metrics = {
 	-- barra superior: fina, a todo lo ancho, siempre visible arriba
-	barHeight = 46,
+	barHeight = 36,
 	-- ventanas flotantes (categorías, buscador, pegatinas): densas,
 	-- infinitas, arrastrables a cualquier lado
 	windowWidth = 264,
@@ -73,6 +73,7 @@ Styles.text = {
 	title = 17,
 	font = "Gotham",
 	fontBold = "GothamBold",
+	fontBar = "Ubuntu", -- la barra: sans limpia aire hack-client
 }
 
 return Styles

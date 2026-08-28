@@ -76,9 +76,10 @@ local function sticker(gui, path, def)
 	})
 	local valueY = 19
 	local valor = Renderer.label(frame, "widget/" .. def.id .. "/valor", "—", {
-		bold = true,
+		font = def.valueFont,
+		bold = def.valueFont == nil,
 		size = def.valueSize or 15,
-		size2d = UDim2.new(1, -20, 0, def.sub and 18 or 22),
+		size2d = UDim2.new(1, -20, 0, (def.valueSize or 15) + 3),
 		pos = UDim2.new(0, 12, 0, valueY),
 		truncate = true,
 	})
@@ -175,31 +176,26 @@ local REGISTRY = {
 	{
 		id = "reloj",
 		title = "Reloj",
-		description = "La hora, el día y am/pm.",
+		description = "Hora y fecha juntas, a lo Vape.",
 		interval = 1,
 		x = 70, y = 16,
-		height = 62,
-		valueSize = 19,
-		width = 116,
+		height = 58,
+		valueSize = 20,
+		valueFont = Styles.text.fontBar,
+		width = 148,
 		read = function()
-			return os.date("%H:%M")
+			local t = os.date("*t")
+			local ap = t.hour < 12 and "a.m." or "p.m."
+			local h = t.hour % 12
+			if h == 0 then
+				h = 12
+			end
+			return string.format("%d:%02d %s", h, t.min, ap)
 		end,
 		sub = function()
-			local raw = os.date("%a %d %b %p")
-			local d, day, mon, p = raw:match("(%a+) (%d+) (%a+) (%a+)")
-			return ("%s %d %s · %s"):format(DIAS[d] or d, tonumber(day) or 0, MESES[mon] or mon, (p or ""):lower())
-		end,
-	},
-	{
-		id = "fecha",
-		title = "Fecha",
-		description = "Día y mes en corto.",
-		interval = 30,
-		x = 200, y = 16,
-		read = function()
-			-- os.date sale en inglés; lo pasamos a español corto
-			local d, day, mon = os.date("%a %d %b"):match("(%a+) (%d+) (%a+)")
-			return ("%s %d %s"):format(DIAS[d] or d, tonumber(day) or 0, MESES[mon] or mon)
+			local raw = os.date("%a %d %b")
+			local d, day, mon = raw:match("(%a+) (%d+) (%a+)")
+			return ("%s · %d %s %d"):format(DIAS[d] or d, tonumber(day) or 0, MESES[mon] or mon, os.date("*t").year)
 		end,
 	},
 	{

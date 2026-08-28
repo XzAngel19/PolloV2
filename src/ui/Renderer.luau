@@ -146,7 +146,7 @@ end
 function Renderer.label(parent, path, str, opts)	opts = opts or {}
 	local l = tag(mk("TextLabel", {
 		BackgroundTransparency = 1,
-		Font = opts.bold and FONT_BOLD or FONT,
+		Font = (opts.font and Enum.Font[opts.font]) or (opts.bold and FONT_BOLD or FONT),
 		Text = str,
 		TextColor3 = c3(opts.color or C.bone),
 		TextSize = opts.size or Styles.text.size,

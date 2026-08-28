@@ -20,6 +20,7 @@ local Styles = plv_import("src/ui/Styles.luau")
 local Theme = plv_import("src/core/Theme.luau")
 
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local c3 = Renderer.c3
 local mk = function(class, props)
@@ -47,7 +48,9 @@ Panel.__index = Panel
 
 -- -- barra -----------------------------------------------------------------------
 
-function Panel.new(gui, host, widgets)
+function Panel.new(gui, host, widgets, opts)
+	opts = opts or {}
+	local touch = opts.touch == true
 	local self = setmetatable({}, Panel)
 	self.host = host
 	self.widgets = widgets
@@ -81,26 +84,16 @@ function Panel.new(gui, host, widgets)
 	}), "barra/linea")
 	under.Parent = bar
 
-	-- marca + título
-	local mark = Renderer.tag(mk("Frame", {
-		BackgroundColor3 = c3(C.accent),
-		BorderSizePixel = 0,
-		Size = UDim2.fromOffset(9, 9),
-		Position = UDim2.new(0, 14, 0.5, -4),
-		Rotation = 45,
-	}), "barra/marca")
-	Renderer.corner(mark, 2)
-	mark.Parent = bar
-
+	-- título (sin logo: en PC la pantalla queda limpia)
 	Renderer.label(bar, "barra/titulo", "PolloV2", {
-		bold = true,
-		size = Styles.text.title,
-		pos = UDim2.new(0, 32, 0, 0),
-		size2d = UDim2.new(0, 80, 1, 0),
+		font = Styles.text.fontBar,
+		size = 13,
+		pos = UDim2.new(0, 12, 0, 0),
+		size2d = UDim2.new(0, 76, 1, 0),
 	})
 
-	-- cluster derecho: tema · separador · reloj
-	local rightW = 232
+	-- cluster derecho: tema · reloj con fecha (una sola línea cada uno)
+	local rightW = 252
 	local right = Renderer.tag(mk("Frame", {
 		BackgroundTransparency = 1,
 		Size = UDim2.new(0, rightW, 1, 0),
@@ -111,29 +104,25 @@ function Panel.new(gui, host, widgets)
 	local themeBtn = Renderer.tag(mk("TextButton", {
 		BackgroundTransparency = 1,
 		Text = "",
-		Size = UDim2.new(0, 96, 1, 0),
+		Size = UDim2.new(0, 92, 1, 0),
 		AutoButtonColor = false,
 	}), "barra/derecha/tema")
 	themeBtn.Parent = right
 	local themeDot = Renderer.tag(mk("Frame", {
 		BackgroundColor3 = c3(C.accent),
 		BorderSizePixel = 0,
-		Size = UDim2.fromOffset(8, 8),
-		Position = UDim2.new(0, 0, 0.5, -4),
+		Size = UDim2.fromOffset(7, 7),
+		Position = UDim2.new(0, 0, 0.5, -3),
 	}), "barra/derecha/tema/punto")
 	Renderer.corner(themeDot, 4)
 	themeDot.Parent = themeBtn
 	local themeName = Renderer.label(themeBtn, "barra/derecha/tema/nombre", Theme.label(Theme.current()), {
-		size = Styles.text.small,
+		font = Styles.text.fontBar,
+		size = 11,
 		color = C.ash,
-		size2d = UDim2.new(1, -16, 1, -10),
-		pos = UDim2.new(0, 14, 0, 5),
-	})
-	Renderer.label(themeBtn, "barra/derecha/tema/sub", "tema", {
-		size = 9,
-		color = C.ash,
-		size2d = UDim2.new(1, -16, 0, 10),
-		pos = UDim2.new(0, 14, 1, -15),
+		size2d = UDim2.new(1, -16, 1, 0),
+		pos = UDim2.new(0, 13, 0, 0),
+		truncate = true,
 	})
 	themeBtn.Activated:Connect(function()
 		Theme.next()
@@ -146,22 +135,16 @@ function Panel.new(gui, host, widgets)
 	end)
 
 	local clock = Renderer.label(right, "barra/reloj", "", {
-		bold = true,
-		size = Styles.text.dim,
-		size2d = UDim2.new(0, 130, 1, -16),
-		pos = UDim2.new(0, 100, 0, 8),
+		font = Styles.text.fontBar,
+		size = 11,
+		size2d = UDim2.new(1, -100, 1, 0),
+		pos = UDim2.new(0, 96, 0, 0),
 		align = Enum.TextXAlignment.Right,
-	})
-	local clockSub = Renderer.label(right, "barra/fecha", "", {
-		size = 9,
-		color = C.ash,
-		size2d = UDim2.new(0, 130, 0, 10),
-		pos = UDim2.new(0, 100, 1, -14),
-		align = Enum.TextXAlignment.Right,
+		truncate = true,
 	})
 
 	-- items: categorías + Buscar + Pegatinas, en scroll horizontal
-	local itemsX = 116
+	local itemsX = 92
 	local items = Renderer.tag(mk("ScrollingFrame", {
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
@@ -219,12 +202,83 @@ function Panel.new(gui, host, widgets)
 				if h == 0 then
 					h = 12
 				end
-				clock.Text = string.format("%d:%02d %s", h, t.min, ap)
-				clockSub.Text = string.format("%d %s · %d", t.day, MESES[t.month] or "", t.year)
+				clock.Text = string.format("%d:%02d %s · %d %s", h, t.min, ap, t.day, MESES[t.month] or "")
 			end
 			task.wait(1)
 		end
 	end)
+
+	-- móvil: pestaña-cortina. Deslizar de arriba hacia abajo (una corriente
+	-- como la de "desliza para desbloquear", pero arriba) abre la barra.
+	if touch then
+		local handle = Renderer.tag(mk("TextButton", {
+			Name = "Cortina",
+			BackgroundColor3 = c3(C.panel),
+			BorderSizePixel = 0,
+			Text = "",
+			Size = UDim2.fromOffset(64, 16),
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 0),
+			AutoButtonColor = false,
+			Visible = false,
+		}), "cortina")
+		Renderer.corner(handle, 6)
+		Renderer.edge(handle).Enabled = false
+		-- agarre ámbar: la invitación a tirar
+		local grip = Renderer.tag(mk("Frame", {
+			BackgroundColor3 = c3(C.accent),
+			BorderSizePixel = 0,
+			Size = UDim2.fromOffset(24, 3),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+		}), "cortina/agarre")
+		Renderer.corner(grip, 2)
+		grip.Parent = handle
+		handle.Parent = gui
+		self.handle = handle
+
+		local pullStart, pullDy = nil, 0
+		handle.InputBegan:Connect(function(io)
+			if io.UserInputType == Enum.UserInputType.Touch
+				or io.UserInputType == Enum.UserInputType.MouseButton1 then
+				pullStart = io.Position
+				pullDy = 0
+			end
+		end)
+		Renderer.connect(UserInputService.InputChanged, function(io)
+			if not pullStart then
+				return
+			end
+			if io.UserInputType ~= Enum.UserInputType.Touch
+				and io.UserInputType ~= Enum.UserInputType.MouseMovement then
+				return
+			end
+			local dy = io.Position.Y - pullStart.Y
+			if dy > 0 then
+				pullDy = dy
+				handle.Position = UDim2.new(0.5, 0, 0, math.min(dy * 0.4, 14))
+			end
+		end)
+		Renderer.connect(UserInputService.InputEnded, function(io)
+			if not pullStart then
+				return
+			end
+			if io.UserInputType ~= Enum.UserInputType.Touch
+				and io.UserInputType ~= Enum.UserInputType.MouseButton1 then
+				return
+			end
+			pullStart = nil
+			handle.Position = UDim2.new(0.5, 0, 0, 0)
+			if pullDy > 18 then
+				self:setVisible(true)
+			end
+			pullDy = 0
+		end)
+		-- tap corto también abre (accesibilidad)
+		handle.Activated:Connect(function()
+			self:setVisible(true)
+		end)
+	end
 
 	self.detach = host.onEnabledChange(function(mod)
 		self:notifyEnabled(mod)
@@ -243,11 +297,11 @@ function Panel:barItem(id, label, order, onClick)
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Text = label,
-		Font = Enum.Font[Styles.text.fontBold],
-		TextSize = 13,
+		Font = Enum.Font[Styles.text.fontBar],
+		TextSize = 12,
 		TextColor3 = c3(C.ash),
 		AutomaticSize = Enum.AutomaticSize.X,
-		Size = UDim2.new(0, 0, 1, -14),
+		Size = UDim2.new(0, 0, 1, -8),
 		LayoutOrder = order,
 		AutoButtonColor = false,
 	}), "barra/items/" .. id)
@@ -632,6 +686,9 @@ function Panel:setVisible(v)
 		for _, w in pairs(self.windows) do
 			w.instance.Visible = true
 		end
+	end
+	if self.handle then
+		self.handle.Visible = not v
 	end
 end
 

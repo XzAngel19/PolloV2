@@ -20,19 +20,23 @@ loadstring(game:HttpGet(
 
 Sin red, un solo archivo: pegar entero [`dist/bundle.lua`](dist/bundle.lua).
 
-- **RightShift** o el logo → abrir/cerrar: **todo el menú es una barra
-  fina arriba de la pantalla** que se desliza (140 ms)
+- **RightShift** → abrir/cerrar: **todo el menú es una barra fina (36px)
+  arriba de la pantalla** que se desliza (140 ms) y renderiza **por encima
+  del topbar de Roblox** (DisplayOrder máximo). En el **celular**: pestaña
+  dorada arriba — **tirá hacia abajo como cerrando una cortina** (o tap) y
+  la barra cae; el logo flotante solo existe en táctil (en PC no flota nada)
 - **Barra superior**: rombo ámbar + título, **categorías en línea**
-  (click → su ventana **cae debajo del item** y queda arrastrable a
-  cualquier lado; el item abierto se pinta **dorado**), y a la derecha el
-  cambio de **tema** y el **reloj con fecha**
+  (fuente **Ubuntu**, click → su ventana **cae debajo del item** y queda
+  arrastrable a cualquier lado; el item abierto se pinta **dorado**), y a
+  la derecha el cambio de **tema** y el **reloj con fecha** en una línea
 - **Ctrl+K** o el item **Buscar** → ventana con caja de filtro ya enfocada
 - Fila de módulo **densa**: icono de monograma, toggle a la derecha, y
   **+** despliega las opciones **en línea** bajo la fila — sin ventanas por
   módulo; las únicas ventanas flotantes son de **categoría** / Buscar /
   Pegatinas, arrastrables sin límite
-- **Pegatinas**: reloj, fecha, FPS, posición, ping, sesión y módulos
-  activos — tarjetas arrastrables que viven fuera de la barra
+- **Pegatinas**: **reloj bonito** (hora y fecha en uno, estilo Vape), FPS,
+  posición, ping, sesión y módulos activos — tarjetas arrastrables que
+  viven fuera de la barra
 - **Mundo** (categoría nueva): **Filtros** (presets + sliders, restaura al
   apagar) y **Cielo** custom por asset ids. Todo client-side. El plan de
   packs y cielos curados está en

@@ -71,7 +71,20 @@ function Main.start()
 	gui.ResetOnSpawn = false
 	gui.IgnoreGuiInset = true
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	-- on top: por encima del topbar de Roblox (DisplayOrder alto en CoreGui)
+	local okDO = pcall(function()
+		gui.DisplayOrder = 2147483647
+	end)
+	if not okDO then
+		pcall(function()
+			gui.DisplayOrder = 999999999
+		end)
+	end
 	parentGui(gui)
+
+	-- ¿celular? táctil y sin teclado → la cortina + dock; en PC nada flota
+	local UserInputService = game:GetService("UserInputService")
+	local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
 	local modules, errors = loadModules()
 	for _, e in ipairs(errors) do
@@ -206,15 +219,19 @@ function Main.start()
 		end
 		widgets:cleanup()
 
-		ui.panel = Panel.new(gui, host, widgets)
+		ui.panel = Panel.new(gui, host, widgets, {touch = isTouch})
 		ui.detachPanel = ui.panel.detach
-		ui.dock = Dock.new(gui, {
-			onToggle = function()
-				if ui.panel then
-					ui.panel:setVisible(not ui.panel:isVisible())
-				end
-			end,
-		})
+		if isTouch then
+			ui.dock = Dock.new(gui, {
+				onToggle = function()
+					if ui.panel then
+						ui.panel:setVisible(not ui.panel:isVisible())
+					end
+				end,
+			})
+		else
+			ui.dock = nil -- en PC no flota nada: RightShift y nada más
+		end
 		for _, id in ipairs(openStickers) do
 			if not widgets:isVisible(id) then
 				widgets:toggle(id)
@@ -258,8 +275,8 @@ function Main.start()
 		gui:Destroy()
 	end
 
-	print("[PolloV2] listo — barra superior + ventanas por categoría + pegatinas + mundo.")
-	print("[PolloV2] RightShift/logo: abrir · Ctrl+K: buscar · fila: activa · +: opciones en línea · punto dorado de la barra: cambiar tema.")
+	print("[PolloV2] listo — barra superior on-top + ventanas + pegatinas + mundo.")
+	print("[PolloV2] RightShift: abrir (en celular: tira de la pestaña dorada hacia abajo) · Ctrl+K: buscar · fila: activa · +: opciones · punto dorado: tema.")
 	if #errors > 0 then
 		warn(("[PolloV2] %d problema(s) de spec rechazados (ver arriba)."):format(#errors))
 	end
@@ -1981,6 +1998,7 @@ local Styles = plv_import("src/ui/Styles.luau")
 local Theme = plv_import("src/core/Theme.luau")
 
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local c3 = Renderer.c3
 local mk = function(class, props)
@@ -2008,7 +2026,9 @@ Panel.__index = Panel
 
 -- -- barra -----------------------------------------------------------------------
 
-function Panel.new(gui, host, widgets)
+function Panel.new(gui, host, widgets, opts)
+	opts = opts or {}
+	local touch = opts.touch == true
 	local self = setmetatable({}, Panel)
 	self.host = host
 	self.widgets = widgets
@@ -2042,26 +2062,16 @@ function Panel.new(gui, host, widgets)
 	}), "barra/linea")
 	under.Parent = bar
 
-	-- marca + título
-	local mark = Renderer.tag(mk("Frame", {
-		BackgroundColor3 = c3(C.accent),
-		BorderSizePixel = 0,
-		Size = UDim2.fromOffset(9, 9),
-		Position = UDim2.new(0, 14, 0.5, -4),
-		Rotation = 45,
-	}), "barra/marca")
-	Renderer.corner(mark, 2)
-	mark.Parent = bar
-
+	-- título (sin logo: en PC la pantalla queda limpia)
 	Renderer.label(bar, "barra/titulo", "PolloV2", {
-		bold = true,
-		size = Styles.text.title,
-		pos = UDim2.new(0, 32, 0, 0),
-		size2d = UDim2.new(0, 80, 1, 0),
+		font = Styles.text.fontBar,
+		size = 13,
+		pos = UDim2.new(0, 12, 0, 0),
+		size2d = UDim2.new(0, 76, 1, 0),
 	})
 
-	-- cluster derecho: tema · separador · reloj
-	local rightW = 232
+	-- cluster derecho: tema · reloj con fecha (una sola línea cada uno)
+	local rightW = 252
 	local right = Renderer.tag(mk("Frame", {
 		BackgroundTransparency = 1,
 		Size = UDim2.new(0, rightW, 1, 0),
@@ -2072,29 +2082,25 @@ function Panel.new(gui, host, widgets)
 	local themeBtn = Renderer.tag(mk("TextButton", {
 		BackgroundTransparency = 1,
 		Text = "",
-		Size = UDim2.new(0, 96, 1, 0),
+		Size = UDim2.new(0, 92, 1, 0),
 		AutoButtonColor = false,
 	}), "barra/derecha/tema")
 	themeBtn.Parent = right
 	local themeDot = Renderer.tag(mk("Frame", {
 		BackgroundColor3 = c3(C.accent),
 		BorderSizePixel = 0,
-		Size = UDim2.fromOffset(8, 8),
-		Position = UDim2.new(0, 0, 0.5, -4),
+		Size = UDim2.fromOffset(7, 7),
+		Position = UDim2.new(0, 0, 0.5, -3),
 	}), "barra/derecha/tema/punto")
 	Renderer.corner(themeDot, 4)
 	themeDot.Parent = themeBtn
 	local themeName = Renderer.label(themeBtn, "barra/derecha/tema/nombre", Theme.label(Theme.current()), {
-		size = Styles.text.small,
+		font = Styles.text.fontBar,
+		size = 11,
 		color = C.ash,
-		size2d = UDim2.new(1, -16, 1, -10),
-		pos = UDim2.new(0, 14, 0, 5),
-	})
-	Renderer.label(themeBtn, "barra/derecha/tema/sub", "tema", {
-		size = 9,
-		color = C.ash,
-		size2d = UDim2.new(1, -16, 0, 10),
-		pos = UDim2.new(0, 14, 1, -15),
+		size2d = UDim2.new(1, -16, 1, 0),
+		pos = UDim2.new(0, 13, 0, 0),
+		truncate = true,
 	})
 	themeBtn.Activated:Connect(function()
 		Theme.next()
@@ -2107,22 +2113,16 @@ function Panel.new(gui, host, widgets)
 	end)
 
 	local clock = Renderer.label(right, "barra/reloj", "", {
-		bold = true,
-		size = Styles.text.dim,
-		size2d = UDim2.new(0, 130, 1, -16),
-		pos = UDim2.new(0, 100, 0, 8),
+		font = Styles.text.fontBar,
+		size = 11,
+		size2d = UDim2.new(1, -100, 1, 0),
+		pos = UDim2.new(0, 96, 0, 0),
 		align = Enum.TextXAlignment.Right,
-	})
-	local clockSub = Renderer.label(right, "barra/fecha", "", {
-		size = 9,
-		color = C.ash,
-		size2d = UDim2.new(0, 130, 0, 10),
-		pos = UDim2.new(0, 100, 1, -14),
-		align = Enum.TextXAlignment.Right,
+		truncate = true,
 	})
 
 	-- items: categorías + Buscar + Pegatinas, en scroll horizontal
-	local itemsX = 116
+	local itemsX = 92
 	local items = Renderer.tag(mk("ScrollingFrame", {
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
@@ -2180,12 +2180,83 @@ function Panel.new(gui, host, widgets)
 				if h == 0 then
 					h = 12
 				end
-				clock.Text = string.format("%d:%02d %s", h, t.min, ap)
-				clockSub.Text = string.format("%d %s · %d", t.day, MESES[t.month] or "", t.year)
+				clock.Text = string.format("%d:%02d %s · %d %s", h, t.min, ap, t.day, MESES[t.month] or "")
 			end
 			task.wait(1)
 		end
 	end)
+
+	-- móvil: pestaña-cortina. Deslizar de arriba hacia abajo (una corriente
+	-- como la de "desliza para desbloquear", pero arriba) abre la barra.
+	if touch then
+		local handle = Renderer.tag(mk("TextButton", {
+			Name = "Cortina",
+			BackgroundColor3 = c3(C.panel),
+			BorderSizePixel = 0,
+			Text = "",
+			Size = UDim2.fromOffset(64, 16),
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 0),
+			AutoButtonColor = false,
+			Visible = false,
+		}), "cortina")
+		Renderer.corner(handle, 6)
+		Renderer.edge(handle).Enabled = false
+		-- agarre ámbar: la invitación a tirar
+		local grip = Renderer.tag(mk("Frame", {
+			BackgroundColor3 = c3(C.accent),
+			BorderSizePixel = 0,
+			Size = UDim2.fromOffset(24, 3),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+		}), "cortina/agarre")
+		Renderer.corner(grip, 2)
+		grip.Parent = handle
+		handle.Parent = gui
+		self.handle = handle
+
+		local pullStart, pullDy = nil, 0
+		handle.InputBegan:Connect(function(io)
+			if io.UserInputType == Enum.UserInputType.Touch
+				or io.UserInputType == Enum.UserInputType.MouseButton1 then
+				pullStart = io.Position
+				pullDy = 0
+			end
+		end)
+		Renderer.connect(UserInputService.InputChanged, function(io)
+			if not pullStart then
+				return
+			end
+			if io.UserInputType ~= Enum.UserInputType.Touch
+				and io.UserInputType ~= Enum.UserInputType.MouseMovement then
+				return
+			end
+			local dy = io.Position.Y - pullStart.Y
+			if dy > 0 then
+				pullDy = dy
+				handle.Position = UDim2.new(0.5, 0, 0, math.min(dy * 0.4, 14))
+			end
+		end)
+		Renderer.connect(UserInputService.InputEnded, function(io)
+			if not pullStart then
+				return
+			end
+			if io.UserInputType ~= Enum.UserInputType.Touch
+				and io.UserInputType ~= Enum.UserInputType.MouseButton1 then
+				return
+			end
+			pullStart = nil
+			handle.Position = UDim2.new(0.5, 0, 0, 0)
+			if pullDy > 18 then
+				self:setVisible(true)
+			end
+			pullDy = 0
+		end)
+		-- tap corto también abre (accesibilidad)
+		handle.Activated:Connect(function()
+			self:setVisible(true)
+		end)
+	end
 
 	self.detach = host.onEnabledChange(function(mod)
 		self:notifyEnabled(mod)
@@ -2204,11 +2275,11 @@ function Panel:barItem(id, label, order, onClick)
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Text = label,
-		Font = Enum.Font[Styles.text.fontBold],
-		TextSize = 13,
+		Font = Enum.Font[Styles.text.fontBar],
+		TextSize = 12,
 		TextColor3 = c3(C.ash),
 		AutomaticSize = Enum.AutomaticSize.X,
-		Size = UDim2.new(0, 0, 1, -14),
+		Size = UDim2.new(0, 0, 1, -8),
 		LayoutOrder = order,
 		AutoButtonColor = false,
 	}), "barra/items/" .. id)
@@ -2594,6 +2665,9 @@ function Panel:setVisible(v)
 			w.instance.Visible = true
 		end
 	end
+	if self.handle then
+		self.handle.Visible = not v
+	end
 end
 
 function Panel:focusSearch()
@@ -2784,7 +2858,7 @@ end
 function Renderer.label(parent, path, str, opts)	opts = opts or {}
 	local l = tag(mk("TextLabel", {
 		BackgroundTransparency = 1,
-		Font = opts.bold and FONT_BOLD or FONT,
+		Font = (opts.font and Enum.Font[opts.font]) or (opts.bold and FONT_BOLD or FONT),
 		Text = str,
 		TextColor3 = c3(opts.color or C.bone),
 		TextSize = opts.size or Styles.text.size,
@@ -3626,7 +3700,7 @@ Styles.accents = {
 -- Métrica del sistema. Tamaños escritos a mano en otro archivo = bug.
 Styles.metrics = {
 	-- barra superior: fina, a todo lo ancho, siempre visible arriba
-	barHeight = 46,
+	barHeight = 36,
 	-- ventanas flotantes (categorías, buscador, pegatinas): densas,
 	-- infinitas, arrastrables a cualquier lado
 	windowWidth = 264,
@@ -3652,6 +3726,7 @@ Styles.text = {
 	title = 17,
 	font = "Gotham",
 	fontBold = "GothamBold",
+	fontBar = "Ubuntu", -- la barra: sans limpia aire hack-client
 }
 
 return Styles
@@ -3736,9 +3811,10 @@ local function sticker(gui, path, def)
 	})
 	local valueY = 19
 	local valor = Renderer.label(frame, "widget/" .. def.id .. "/valor", "—", {
-		bold = true,
+		font = def.valueFont,
+		bold = def.valueFont == nil,
 		size = def.valueSize or 15,
-		size2d = UDim2.new(1, -20, 0, def.sub and 18 or 22),
+		size2d = UDim2.new(1, -20, 0, (def.valueSize or 15) + 3),
 		pos = UDim2.new(0, 12, 0, valueY),
 		truncate = true,
 	})
@@ -3835,31 +3911,26 @@ local REGISTRY = {
 	{
 		id = "reloj",
 		title = "Reloj",
-		description = "La hora, el día y am/pm.",
+		description = "Hora y fecha juntas, a lo Vape.",
 		interval = 1,
 		x = 70, y = 16,
-		height = 62,
-		valueSize = 19,
-		width = 116,
+		height = 58,
+		valueSize = 20,
+		valueFont = Styles.text.fontBar,
+		width = 148,
 		read = function()
-			return os.date("%H:%M")
+			local t = os.date("*t")
+			local ap = t.hour < 12 and "a.m." or "p.m."
+			local h = t.hour % 12
+			if h == 0 then
+				h = 12
+			end
+			return string.format("%d:%02d %s", h, t.min, ap)
 		end,
 		sub = function()
-			local raw = os.date("%a %d %b %p")
-			local d, day, mon, p = raw:match("(%a+) (%d+) (%a+) (%a+)")
-			return ("%s %d %s · %s"):format(DIAS[d] or d, tonumber(day) or 0, MESES[mon] or mon, (p or ""):lower())
-		end,
-	},
-	{
-		id = "fecha",
-		title = "Fecha",
-		description = "Día y mes en corto.",
-		interval = 30,
-		x = 200, y = 16,
-		read = function()
-			-- os.date sale en inglés; lo pasamos a español corto
-			local d, day, mon = os.date("%a %d %b"):match("(%a+) (%d+) (%a+)")
-			return ("%s %d %s"):format(DIAS[d] or d, tonumber(day) or 0, MESES[mon] or mon)
+			local raw = os.date("%a %d %b")
+			local d, day, mon = raw:match("(%a+) (%d+) (%a+)")
+			return ("%s · %d %s %d"):format(DIAS[d] or d, tonumber(day) or 0, MESES[mon] or mon, os.date("*t").year)
 		end,
 	},
 	{

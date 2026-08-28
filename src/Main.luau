@@ -62,7 +62,20 @@ function Main.start()
 	gui.ResetOnSpawn = false
 	gui.IgnoreGuiInset = true
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	-- on top: por encima del topbar de Roblox (DisplayOrder alto en CoreGui)
+	local okDO = pcall(function()
+		gui.DisplayOrder = 2147483647
+	end)
+	if not okDO then
+		pcall(function()
+			gui.DisplayOrder = 999999999
+		end)
+	end
 	parentGui(gui)
+
+	-- ¿celular? táctil y sin teclado → la cortina + dock; en PC nada flota
+	local UserInputService = game:GetService("UserInputService")
+	local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
 	local modules, errors = loadModules()
 	for _, e in ipairs(errors) do
@@ -197,15 +210,19 @@ function Main.start()
 		end
 		widgets:cleanup()
 
-		ui.panel = Panel.new(gui, host, widgets)
+		ui.panel = Panel.new(gui, host, widgets, {touch = isTouch})
 		ui.detachPanel = ui.panel.detach
-		ui.dock = Dock.new(gui, {
-			onToggle = function()
-				if ui.panel then
-					ui.panel:setVisible(not ui.panel:isVisible())
-				end
-			end,
-		})
+		if isTouch then
+			ui.dock = Dock.new(gui, {
+				onToggle = function()
+					if ui.panel then
+						ui.panel:setVisible(not ui.panel:isVisible())
+					end
+				end,
+			})
+		else
+			ui.dock = nil -- en PC no flota nada: RightShift y nada más
+		end
 		for _, id in ipairs(openStickers) do
 			if not widgets:isVisible(id) then
 				widgets:toggle(id)
@@ -249,8 +266,8 @@ function Main.start()
 		gui:Destroy()
 	end
 
-	print("[PolloV2] listo — barra superior + ventanas por categoría + pegatinas + mundo.")
-	print("[PolloV2] RightShift/logo: abrir · Ctrl+K: buscar · fila: activa · +: opciones en línea · punto dorado de la barra: cambiar tema.")
+	print("[PolloV2] listo — barra superior on-top + ventanas + pegatinas + mundo.")
+	print("[PolloV2] RightShift: abrir (en celular: tira de la pestaña dorada hacia abajo) · Ctrl+K: buscar · fila: activa · +: opciones · punto dorado: tema.")
 	if #errors > 0 then
 		warn(("[PolloV2] %d problema(s) de spec rechazados (ver arriba)."):format(#errors))
 	end
