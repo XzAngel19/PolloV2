@@ -29,4 +29,6 @@ function m.onChange(id, value)
 	print(("[PolloV2] antiafk.%s = %s"):format(id, tostring(value)))
 end
 
+m.bind = "N"
+
 return m

@@ -1,9 +1,9 @@
 --[[
 	Input.luau — atajos globales del menú (desktop).
 
-	RightShift  → abrir/cerrar el menú
-	Ctrl+K      → enfocar la búsqueda
-	Esc         → (en el inspector del paso 4) deseleccionar
+	RightShift      → abrir/cerrar el menú
+	Ctrl+K          → enfocar la búsqueda
+	mod.bind (letra) → activar/desactivar el módulo (keybind real)
 
 	Devuelve una función de cleanup: menú desinstalado → cero listeners.
 ]]
@@ -26,6 +26,13 @@ function Input.start(opts)
 				or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
 			if ctrl then
 				opts.focusSearch()
+			end
+		elseif opts.binds then
+			-- keybinds de módulos: la letra que muestra el recuadrito.
+			-- Nunca mientras se escribe (caja de búsqueda, chat, textbox).
+			local mod = opts.binds[io.KeyCode.Name]
+			if mod and opts.onBind and UserInputService:GetFocusedTextBox() == nil then
+				opts.onBind(mod)
 			end
 		end
 	end)

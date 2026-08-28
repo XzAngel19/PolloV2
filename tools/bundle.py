@@ -23,6 +23,7 @@ HEADER = """-- =================================================================
 FOOTER = """
 local __cache = {}
 local __g = (getgenv and getgenv()) or _G
+__g.plv_base = "https://raw.githubusercontent.com/XzAngel19/PolloV2/arena/01a041b8-pollov2/"
 
 do -- re-ejecutar nunca deja dos menús vivos
 	local prev = rawget(__g, "PolloV2")

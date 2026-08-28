@@ -19,6 +19,7 @@ local m = B.module("killaura", "combat", "Killaura") {
 	B.toggle("team", "Team check", true),
 }
 
+m.bind = "R" -- Wurst-style
 m.description = "Spec de muestra. No pega a nada todavía; solo imprime."
 
 function m.onEnable()

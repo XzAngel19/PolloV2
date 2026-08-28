@@ -26,14 +26,23 @@ Sin red, un solo archivo: pegar entero [`dist/bundle.lua`](dist/bundle.lua).
   dorada arriba — **tirá hacia abajo como cerrando una cortina** (o tap) y
   la barra cae; el logo flotante solo existe en táctil (en PC no flota nada)
 - **Barra superior**: rombo ámbar + título, **categorías en línea**
-  (fuente **Ubuntu**, click → su ventana **cae debajo del item** y queda
-  arrastrable a cualquier lado; el item abierto se pinta **dorado**), y a
-  la derecha el cambio de **tema** y el **reloj con fecha** en una línea
-- **Ctrl+K** o el item **Buscar** → ventana con caja de filtro ya enfocada
-- Fila de módulo **densa**: icono de monograma, toggle a la derecha, y
-  **+** despliega las opciones **en línea** bajo la fila — sin ventanas por
-  módulo; las únicas ventanas flotantes son de **categoría** / Buscar /
-  Pegatinas, arrastrables sin límite
+  (fuente **Ubuntu**, **iconos PNG de las assets de Vape V4** (GPL-3.0),
+  click → su ventana **cae debajo del item** y queda arrastrable a
+  cualquier lado; la ventana **no tiene ×**: tocar el item de nuevo la
+  cierra. El item abierto se pinta **ámbar con brillo neon**), y a la
+  derecha el cambio de **tema** y el **reloj con fecha** en una línea
+- **Buscar** (o **Ctrl+K**) no abre ventana: se vuelve una **barra de
+  búsqueda dentro de la barra** (Esc o segundo toque la cierra) con un
+  dropdown fino de resultados — click y prendés/apagás ahí mismo
+- Fila de módulo **densa**: el recuadrito muestra la **letra del keybind**
+  (y la tecla FUNCIONA: **R** killaura · **X** speed · **V** esp ·
+  **B** filtros · **N** antiafk; `m.bind = "G"` en tu módulo y listo),
+  toggle a la derecha, y **+** despliega las opciones **en línea** bajo la
+  fila — sin ventanas por módulo; las únicas ventanas flotantes son de
+  **categoría** y Pegatinas, arrastrables sin límite
+- **Pegatinas con ⋮**: cada fila con opciones abre su configuración en
+  línea (el Reloj trae **formato 24h** y **segundos**); el item Buscar de
+  la barra es inline, sin ventana
 - **Pegatinas**: **reloj bonito** (hora y fecha en uno, estilo Vape), FPS,
   posición, ping, sesión y módulos activos — tarjetas arrastrables que
   viven fuera de la barra

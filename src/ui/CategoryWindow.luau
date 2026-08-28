@@ -76,33 +76,32 @@ function CategoryWindow.new(gui, opts)
 	})
 	cap.Parent = header
 
+	-- icono de categoría en el header (PNG via Icons; si no hay, solo texto)
+	local titleX = 10
+	if opts.icon then
+		local img = Renderer.tag(mk("ImageLabel", {
+			BackgroundTransparency = 1,
+			Image = opts.icon,
+			ImageColor3 = c3(C.accent),
+			Size = UDim2.fromOffset(12, 12),
+			SizeConstraint = Enum.SizeConstraint.RelativeXY,
+			ScaleType = Enum.ScaleType.Fit,
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 10, 0.5, 0),
+		}), chrome .. "/icono")
+		img.Parent = header
+		titleX = 28
+	end
+
 	Renderer.label(header, chrome .. "/title", opts.label, {
 		bold = true,
 		size = Styles.text.dim,
-		size2d = UDim2.new(1, -48, 1, 0),
-		pos = UDim2.new(0, 10, 0, 0),
+		size2d = UDim2.new(1, -(titleX + 12), 1, 0),
+		pos = UDim2.new(0, titleX, 0, 0),
 		truncate = true,
 	})
 
-	local closeBtn = Renderer.tag(mk("TextButton", {
-		BackgroundTransparency = 1,
-		Text = "×",
-		Font = Enum.Font[Styles.text.font],
-		TextSize = Styles.text.title,
-		TextColor3 = c3(C.ash),
-		Size = UDim2.new(0, M.windowHeaderHeight, 1, 0),
-		Position = UDim2.new(1, -M.windowHeaderHeight, 0, 0),
-	}), chrome .. "/close")
-	closeBtn.Parent = header
-	closeBtn.MouseEnter:Connect(function()
-		closeBtn.TextColor3 = c3(C.danger)
-	end)
-	closeBtn.MouseLeave:Connect(function()
-		closeBtn.TextColor3 = c3(C.ash)
-	end)
-	closeBtn.Activated:Connect(function()
-		self:close()
-	end)
+	-- sin ×: la ventana se cierra volviendo a tocar su item en la barra
 
 	-- contenido: filas densas; alto justo con techo
 	local content = Renderer.tag(mk("ScrollingFrame", {

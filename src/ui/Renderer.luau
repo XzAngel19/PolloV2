@@ -168,6 +168,45 @@ function Renderer.label(parent, path, str, opts)	opts = opts or {}
 	return l
 end
 
+--- Texto "neon": un hilo de borde en el color del acento (Contextual =
+--- solo el texto), suave — 0.55..0.75 funciona bien.
+function Renderer.glow(label, color, transparency)
+	local stroke = Instance.new("UIStroke")
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+	stroke.Thickness = 1
+	stroke.Transparency = transparency or 0.6
+	stroke.Color = c3(color)
+	stroke.Parent = label
+	return stroke
+end
+
+--- Gradiente de color sobre el texto (marfil→ámbar, etc).
+function Renderer.gradientText(label, from, to, rotation)
+	local grad = Instance.new("UIGradient")
+	grad.Color = ColorSequence.new(c3(from), c3(to))
+	grad.Rotation = rotation or 0
+	grad.Parent = label
+	return grad
+end
+
+--- Icono PNG tintado. `iconId` puede venir de Icons.get(...) o ser nil
+--- (en ese caso no se crea nada y devuelve nil).
+function Renderer.iconImg(parent, path, iconId, tintColor, size)
+	if not iconId then
+		return nil
+	end
+	local img = tag(mk("ImageLabel", {
+		BackgroundTransparency = 1,
+		Image = iconId,
+		ImageColor3 = c3(tintColor),
+		Size = UDim2.fromOffset(size or 12, size or 12),
+		ScaleType = Enum.ScaleType.Fit,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+	}), path .. "/icon")
+	img.Parent = parent
+	return img
+end
+
 ------------------------------------------------------------- conexiones
 
 -- Las conexiones a servicios globales (UserInputService) sobrevivirían a un

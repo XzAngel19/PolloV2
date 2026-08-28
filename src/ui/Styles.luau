@@ -47,7 +47,7 @@ Styles.accents = {
 -- Métrica del sistema. Tamaños escritos a mano en otro archivo = bug.
 Styles.metrics = {
 	-- barra superior: fina, a todo lo ancho, siempre visible arriba
-	barHeight = 36,
+	barHeight = 32,
 	-- ventanas flotantes (categorías, buscador, pegatinas): densas,
 	-- infinitas, arrastrables a cualquier lado
 	windowWidth = 264,

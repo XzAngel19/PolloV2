@@ -49,6 +49,7 @@ local function plv_import(path)
 	return mod
 end
 env.plv_import = plv_import
+env.plv_base = BASE -- para Icons (PNGs)
 
 -- re-ejecutar el loader nunca deja dos menús vivos
 local prev = rawget(env, "PolloV2")
@@ -57,6 +58,9 @@ if type(prev) == "table" and prev.shutdown then
 end
 
 local ok, result = pcall(function()
+	pcall(function()
+		plv_import("src/ui/Icons.luau").ensure() -- iconos PNG (best-effort)
+	end)
 	local Main = plv_import("src/Main.luau")
 	return Main.start()
 end)

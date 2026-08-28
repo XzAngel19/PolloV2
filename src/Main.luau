@@ -13,6 +13,7 @@ local Spec = plv_import("src/core/Spec.luau")
 local Renderer = plv_import("src/ui/Renderer.luau")
 local Panel = plv_import("src/ui/Panel.luau")
 local Dock = plv_import("src/ui/Dock.luau")
+local Icons = plv_import("src/ui/Icons.luau")
 local Widgets = plv_import("src/ui/Widgets.luau")
 local Input = plv_import("src/platform/Input.luau")
 
@@ -86,6 +87,7 @@ function Main.start()
 	local state = {}
 	local enabled = {}
 	local byId = {}
+	local bindMap = {}
 	for _, mod in ipairs(modules) do
 		state[mod.id] = Spec.collectDefaults(mod)
 		enabled[mod.id] = false
@@ -210,6 +212,7 @@ function Main.start()
 		end
 		widgets:cleanup()
 
+		Icons.ensure()
 		ui.panel = Panel.new(gui, host, widgets, {touch = isTouch})
 		ui.detachPanel = ui.panel.detach
 		if isTouch then
@@ -233,7 +236,17 @@ function Main.start()
 	local stopTheme = plv_import("src/core/Theme.luau").onChange(buildUI)
 	buildUI()
 
+	for _, m in ipairs(modules) do
+		if m.bind then
+			bindMap[tostring(m.bind):upper()] = m
+		end
+	end
+
 	local stopInput = Input.start({
+		binds = bindMap,
+		onBind = function(mod)
+			host.toggle(mod)
+		end,
 		toggleMenu = function()
 			if ui.panel then
 				ui.panel:setVisible(not ui.panel:isVisible())

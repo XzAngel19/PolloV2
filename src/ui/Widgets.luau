@@ -84,6 +84,11 @@ local function sticker(gui, path, def)
 		truncate = true,
 	})
 
+	-- brillo ámbar suave si la pegatina lo pide (estilo neon)
+	if def.valueGlow then
+		Renderer.glow(valor, C.accent, 0.8)
+	end
+
 	-- segunda línea opcional (ej. reloj: día y fecha)
 	local sub = nil
 	if def.sub then
@@ -101,10 +106,10 @@ local function sticker(gui, path, def)
 	local st = {dead = false, conn = nil, thread = nil}
 
 	local function refreshNow()
-		local ok, txt = pcall(def.read)
+		local ok, txt = pcall(def.read, def)
 		valor.Text = ok and tostring(txt) or "—"
 		if sub and def.sub then
-			local ok2, txt2 = pcall(def.sub)
+			local ok2, txt2 = pcall(def.sub, def)
 			sub.Text = ok2 and tostring(txt2) or ""
 		end
 	end
@@ -182,13 +187,28 @@ local REGISTRY = {
 		height = 58,
 		valueSize = 20,
 		valueFont = Styles.text.fontBar,
+		valueGlow = true,
 		width = 148,
-		read = function()
+		spec = {
+			{id = "h24", kind = "toggle", label = "Formato 24 horas", default = false},
+			{id = "segs", kind = "toggle", label = "Segundos", default = false},
+		},
+		read = function(def)
 			local t = os.date("*t")
+			local st = def.state or {}
+			if st.h24 then
+				if st.segs then
+					return string.format("%02d:%02d:%02d", t.hour, t.min, t.sec)
+				end
+				return string.format("%02d:%02d", t.hour, t.min)
+			end
 			local ap = t.hour < 12 and "a.m." or "p.m."
 			local h = t.hour % 12
 			if h == 0 then
 				h = 12
+			end
+			if st.segs then
+				return string.format("%d:%02d:%02d %s", h, t.min, t.sec, ap)
 			end
 			return string.format("%d:%02d %s", h, t.min, ap)
 		end,
@@ -273,6 +293,14 @@ function Widgets.new(gui)
 	self.gui = gui
 	self.live = {}
 	self.defs = REGISTRY
+	for _, def in ipairs(self.defs) do
+		if def.spec and not def.state then
+			def.state = {}
+			for _, node in ipairs(def.spec) do
+				def.state[node.id] = node.default
+			end
+		end
+	end
 	return self
 end
 

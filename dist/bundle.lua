@@ -22,6 +22,7 @@ local Spec = plv_import("src/core/Spec.luau")
 local Renderer = plv_import("src/ui/Renderer.luau")
 local Panel = plv_import("src/ui/Panel.luau")
 local Dock = plv_import("src/ui/Dock.luau")
+local Icons = plv_import("src/ui/Icons.luau")
 local Widgets = plv_import("src/ui/Widgets.luau")
 local Input = plv_import("src/platform/Input.luau")
 
@@ -95,6 +96,7 @@ function Main.start()
 	local state = {}
 	local enabled = {}
 	local byId = {}
+	local bindMap = {}
 	for _, mod in ipairs(modules) do
 		state[mod.id] = Spec.collectDefaults(mod)
 		enabled[mod.id] = false
@@ -219,6 +221,7 @@ function Main.start()
 		end
 		widgets:cleanup()
 
+		Icons.ensure()
 		ui.panel = Panel.new(gui, host, widgets, {touch = isTouch})
 		ui.detachPanel = ui.panel.detach
 		if isTouch then
@@ -242,7 +245,17 @@ function Main.start()
 	local stopTheme = plv_import("src/core/Theme.luau").onChange(buildUI)
 	buildUI()
 
+	for _, m in ipairs(modules) do
+		if m.bind then
+			bindMap[tostring(m.bind):upper()] = m
+		end
+	end
+
 	local stopInput = Input.start({
+		binds = bindMap,
+		onBind = function(mod)
+			host.toggle(mod)
+		end,
 		toggleMenu = function()
 			if ui.panel then
 				ui.panel:setVisible(not ui.panel:isVisible())
@@ -1248,6 +1261,7 @@ local m = B.module("killaura", "combat", "Killaura") {
 	B.toggle("team", "Team check", true),
 }
 
+m.bind = "R" -- Wurst-style
 m.description = "Spec de muestra. No pega a nada todavía; solo imprime."
 
 function m.onEnable()
@@ -1320,6 +1334,8 @@ function m.onChange(id, value)
 	print(("[PolloV2] antiafk.%s = %s"):format(id, tostring(value)))
 end
 
+m.bind = "N"
+
 return m
 ]=]
 
@@ -1338,6 +1354,7 @@ local m = B.module("speed", "movement", "Speed") {
 	B.text("nickname", "Apodo en HUD", "", "ej. flash"),
 }
 
+m.bind = "X"
 m.description = "Mueve al personaje en el paso 8. Hoy solo declara su spec."
 
 function m.onEnable()
@@ -1371,6 +1388,7 @@ local m = B.module("esp", "visual", "ESP") {
 	B.range("distance", "Distancia", 0, 500, 25, 250, 5),
 }
 
+m.bind = "V"
 m.description = "Dibuja en el paso 8. Hoy solo declara su spec."
 
 function m.onEnable()
@@ -1438,6 +1456,7 @@ local m = B.module("filtros", "world", "Filtros") {
 }
 
 m.description = "Color del juego, client-side. Al apagar se restaura todo."
+m.bind = "B"
 
 function m.onEnable()
 	-- valores declarados → estado local → mundo
@@ -1539,9 +1558,9 @@ __src["src/platform/Input.luau"] = [=[
 --[[
 	Input.luau — atajos globales del menú (desktop).
 
-	RightShift  → abrir/cerrar el menú
-	Ctrl+K      → enfocar la búsqueda
-	Esc         → (en el inspector del paso 4) deseleccionar
+	RightShift      → abrir/cerrar el menú
+	Ctrl+K          → enfocar la búsqueda
+	mod.bind (letra) → activar/desactivar el módulo (keybind real)
 
 	Devuelve una función de cleanup: menú desinstalado → cero listeners.
 ]]
@@ -1564,6 +1583,13 @@ function Input.start(opts)
 				or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
 			if ctrl then
 				opts.focusSearch()
+			end
+		elseif opts.binds then
+			-- keybinds de módulos: la letra que muestra el recuadrito.
+			-- Nunca mientras se escribe (caja de búsqueda, chat, textbox).
+			local mod = opts.binds[io.KeyCode.Name]
+			if mod and opts.onBind and UserInputService:GetFocusedTextBox() == nil then
+				opts.onBind(mod)
 			end
 		end
 	end)
@@ -1628,6 +1654,7 @@ local function plv_import(path)
 	return mod
 end
 env.plv_import = plv_import
+env.plv_base = BASE -- para Icons (PNGs)
 
 -- re-ejecutar el loader nunca deja dos menús vivos
 local prev = rawget(env, "PolloV2")
@@ -1636,6 +1663,9 @@ if type(prev) == "table" and prev.shutdown then
 end
 
 local ok, result = pcall(function()
+	pcall(function()
+		plv_import("src/ui/Icons.luau").ensure() -- iconos PNG (best-effort)
+	end)
 	local Main = plv_import("src/Main.luau")
 	return Main.start()
 end)
@@ -1728,33 +1758,32 @@ function CategoryWindow.new(gui, opts)
 	})
 	cap.Parent = header
 
+	-- icono de categoría en el header (PNG via Icons; si no hay, solo texto)
+	local titleX = 10
+	if opts.icon then
+		local img = Renderer.tag(mk("ImageLabel", {
+			BackgroundTransparency = 1,
+			Image = opts.icon,
+			ImageColor3 = c3(C.accent),
+			Size = UDim2.fromOffset(12, 12),
+			SizeConstraint = Enum.SizeConstraint.RelativeXY,
+			ScaleType = Enum.ScaleType.Fit,
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 10, 0.5, 0),
+		}), chrome .. "/icono")
+		img.Parent = header
+		titleX = 28
+	end
+
 	Renderer.label(header, chrome .. "/title", opts.label, {
 		bold = true,
 		size = Styles.text.dim,
-		size2d = UDim2.new(1, -48, 1, 0),
-		pos = UDim2.new(0, 10, 0, 0),
+		size2d = UDim2.new(1, -(titleX + 12), 1, 0),
+		pos = UDim2.new(0, titleX, 0, 0),
 		truncate = true,
 	})
 
-	local closeBtn = Renderer.tag(mk("TextButton", {
-		BackgroundTransparency = 1,
-		Text = "×",
-		Font = Enum.Font[Styles.text.font],
-		TextSize = Styles.text.title,
-		TextColor3 = c3(C.ash),
-		Size = UDim2.new(0, M.windowHeaderHeight, 1, 0),
-		Position = UDim2.new(1, -M.windowHeaderHeight, 0, 0),
-	}), chrome .. "/close")
-	closeBtn.Parent = header
-	closeBtn.MouseEnter:Connect(function()
-		closeBtn.TextColor3 = c3(C.danger)
-	end)
-	closeBtn.MouseLeave:Connect(function()
-		closeBtn.TextColor3 = c3(C.ash)
-	end)
-	closeBtn.Activated:Connect(function()
-		self:close()
-	end)
+	-- sin ×: la ventana se cierra volviendo a tocar su item en la barra
 
 	-- contenido: filas densas; alto justo con techo
 	local content = Renderer.tag(mk("ScrollingFrame", {
@@ -1975,27 +2004,130 @@ end
 return Dock
 ]=]
 
+__src["src/ui/Icons.luau"] = [=[
+--[[
+	Icons.luau — PNGs chiquitos para que la UI no esté vacía.
+
+	Los archivos viven en assets/ del repo (glifos de Vape V4, GPL-3.0) y
+	rutas así:
+
+	1. Loader/Main pide Icons.ensure(path) → descarga a pollov2/assets/*.png
+	   con writefile (una vez; isfile lo salta después).
+	2. Icons.get(id) → rbxasset vía getcustomasset, listo para ImageLabel.
+
+	Si el executor no tiene writefile/getcustomasset, todo devuelve nil y
+	la UI sigue usando texto — degradación elegante, cero errores.
+]]
+
+local Icons = {}
+
+local DIR = "pollov2/assets"
+local BASE_DEFAULT = "https://raw.githubusercontent.com/XzAngel19/PolloV2/arena/01a041b8-pollov2/"
+
+--- id → archivo en assets/.
+local MAP = {
+	combat = "combat.png",
+	movement = "expandarrow.png",
+	visual = "render.png",
+	world = "world.png",
+	player = "players.png",
+	misc = "utility.png",
+	widget = "pin.png",
+	search = "search.png",
+	dots = "settingdots.png",
+	expand = "downexpand.png",
+	bind = "bind.png",
+	aim = "aim.png",
+	radar = "radar.png",
+}
+
+Icons.ok = false
+local base = nil
+local cache = {}
+local canWrite = false
+
+local function detect()
+	local g = (getgenv and getgenv()) or _G
+	base = rawget(g, "plv_base") or BASE_DEFAULT
+	canWrite = (writefile ~= nil) and (getcustomasset ~= nil)
+	Icons.ok = canWrite
+end
+
+--- Baja (una vez) todos los iconos. Seguro llamarlo muchas veces.
+function Icons.ensure()
+	detect()
+	if not canWrite then
+		return false
+	end
+	if makefolder then
+		pcall(makefolder, "pollov2")
+		pcall(makefolder, DIR)
+	end
+	for _, file in pairs(MAP) do
+		local dest = DIR .. "/" .. file
+		local exists = (isfile and pcall(isfile, dest)) and isfile(dest)
+		if not exists then
+			local ok, body = pcall(function()
+				return game:HttpGet(base .. "assets/" .. file .. "?nc=" .. tostring(math.floor(os.clock() * 1e6)))
+			end)
+			if ok and type(body) == "string" and #body > 16 then
+				pcall(writefile, dest, body)
+			end
+		end
+	end
+	return true
+end
+
+--- path de un icono → id usable en ImageLabel.Image, o nil.
+function Icons.file(name)
+	if not Icons.ok then
+		return nil
+	end
+	local dest = DIR .. "/" .. name
+	if isfile and not (pcall(isfile, dest) and isfile(dest)) then
+		return nil
+	end
+	local ok, id = pcall(getcustomasset, dest)
+	return ok and id or nil
+end
+
+--- id de MAP ("combat", "search"...) → Image id, o nil si no hay soporte.
+function Icons.get(name)
+	if cache[name] ~= nil then
+		return cache[name]
+	end
+	local file = MAP[name]
+	if not file then
+		return nil
+	end
+	cache[name] = Icons.file(file) or false
+	return cache[name] ~= false and cache[name] or nil
+end
+
+return Icons
+]=]
+
 __src["src/ui/Panel.luau"] = [=[
 --[[
 	Panel.luau — la BARRA superior: todo el menú vive arriba de la pantalla.
 
-	Inspiración Alpine estética, ejecución nuestra (angélica curada):
-
-	- Barra fina a todo lo ancho: rombo dorado + PolloV2 · categorías en
-	  línea · a la derecha tema, reloj con fecha.
-	- Click en una categoría → su ventana cae debajo del item (dropdown)
-	  y sigue arrastrable a cualquier lado. Item abierto = dorado.
-	- Buscar es un item que abre su ventana con caja de filtro (Ctrl+K).
-	- RightShift/logo → la barra se desliza fuera; queda solo el logo.
-
-	Las rutas de identidad no cambian: los módulos siguen siendo
-	panel/<cat>/<mod>/... — solo cambió la vitrina.
+	Etapa Alpine-curada, afinada:
+	- 32px de alto, a todo lo ancho, POR ENCIMA del topbar de Roblox.
+	- Categorías con icono PNG (assets de Vape) + texto; el abierto brilla
+	  en ámbar (neon suave: UIStroke contextual).
+	- Click en la categoría ↔ su ventana cae debajo; segundo click la
+	  cierra (la ventana no tiene ×: el item es el interruptor).
+	- "Buscar" no abre ventana: se vuelve una barra de búsqueda en la
+	  propia barra con un dropdown fino de resultados.
+	- Módulos: el recuadrito es para la LETRA DEL KEYBIND, no la inicial.
+	- Móvil: pestaña-cortina arriba; tirar hacia abajo abre la barra.
 ]]
 
 local Renderer = plv_import("src/ui/Renderer.luau")
 local CategoryWindow = plv_import("src/ui/CategoryWindow.luau")
 local Styles = plv_import("src/ui/Styles.luau")
 local Theme = plv_import("src/core/Theme.luau")
+local Icons = plv_import("src/ui/Icons.luau")
 
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -2029,18 +2161,20 @@ Panel.__index = Panel
 function Panel.new(gui, host, widgets, opts)
 	opts = opts or {}
 	local touch = opts.touch == true
+
 	local self = setmetatable({}, Panel)
 	self.host = host
 	self.widgets = widgets
 	self.gui = gui
 	self.enabledWatchers = {}
 	self.windows = {}
-	self.items = {} -- [id] = btn de barra
+	self.items = {} -- [id] = {btn, label, icon, glow}
 	self._hidden = false
+	self.searchActive = false
 
 	local M = Styles.metrics
 	local C = Theme.colors
-	local H = M.barHeight
+	local H = M.barHeight -- 32
 
 	local bar = Renderer.tag(mk("Frame", {
 		Name = "Barra",
@@ -2048,7 +2182,7 @@ function Panel.new(gui, host, widgets, opts)
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, H),
 		Position = UDim2.fromOffset(0, 0),
-		ClipsDescendants = true,
+		ClipsDescendants = true, -- la búsqueda agranda el wrap, no la barra
 	}), "barra")
 	bar.Parent = gui
 	self.root = bar
@@ -2062,16 +2196,18 @@ function Panel.new(gui, host, widgets, opts)
 	}), "barra/linea")
 	under.Parent = bar
 
-	-- título (sin logo: en PC la pantalla queda limpia)
-	Renderer.label(bar, "barra/titulo", "PolloV2", {
+	-- título: sans limpia + gradiente marfil→ámbar + hilo de brillo
+	local titulo = Renderer.label(bar, "barra/titulo", "PolloV2", {
 		font = Styles.text.fontBar,
-		size = 13,
+		size = 12,
 		pos = UDim2.new(0, 12, 0, 0),
-		size2d = UDim2.new(0, 76, 1, 0),
+		size2d = UDim2.new(0, 72, 1, 0),
 	})
+	Renderer.gradientText(titulo, C.bone, C.accent, 15)
+	Renderer.glow(titulo, C.accent, 0.78)
 
-	-- cluster derecho: tema · reloj con fecha (una sola línea cada uno)
-	local rightW = 252
+	-- cluster derecho: tema · reloj con fecha (una línea cada uno)
+	local rightW = 232
 	local right = Renderer.tag(mk("Frame", {
 		BackgroundTransparency = 1,
 		Size = UDim2.new(0, rightW, 1, 0),
@@ -2082,24 +2218,25 @@ function Panel.new(gui, host, widgets, opts)
 	local themeBtn = Renderer.tag(mk("TextButton", {
 		BackgroundTransparency = 1,
 		Text = "",
-		Size = UDim2.new(0, 92, 1, 0),
+		Size = UDim2.new(0, 84, 1, 0),
 		AutoButtonColor = false,
 	}), "barra/derecha/tema")
 	themeBtn.Parent = right
 	local themeDot = Renderer.tag(mk("Frame", {
 		BackgroundColor3 = c3(C.accent),
 		BorderSizePixel = 0,
-		Size = UDim2.fromOffset(7, 7),
-		Position = UDim2.new(0, 0, 0.5, -3),
+		Size = UDim2.fromOffset(6, 6),
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 0, 0.5, 0),
 	}), "barra/derecha/tema/punto")
-	Renderer.corner(themeDot, 4)
+	Renderer.corner(themeDot, 3)
 	themeDot.Parent = themeBtn
 	local themeName = Renderer.label(themeBtn, "barra/derecha/tema/nombre", Theme.label(Theme.current()), {
 		font = Styles.text.fontBar,
 		size = 11,
 		color = C.ash,
-		size2d = UDim2.new(1, -16, 1, 0),
-		pos = UDim2.new(0, 13, 0, 0),
+		size2d = UDim2.new(1, -14, 1, 0),
+		pos = UDim2.new(0, 12, 0, 0),
 		truncate = true,
 	})
 	themeBtn.Activated:Connect(function()
@@ -2109,20 +2246,22 @@ function Panel.new(gui, host, widgets, opts)
 		themeName.TextColor3 = c3(C.bone)
 	end)
 	themeBtn.MouseLeave:Connect(function()
-		themeName.TextColor3 = c3(C.ash)
+		if not self._hidden then
+			themeName.TextColor3 = c3(C.ash)
+		end
 	end)
 
 	local clock = Renderer.label(right, "barra/reloj", "", {
 		font = Styles.text.fontBar,
 		size = 11,
-		size2d = UDim2.new(1, -100, 1, 0),
-		pos = UDim2.new(0, 96, 0, 0),
+		size2d = UDim2.new(1, -92, 1, 0),
+		pos = UDim2.new(0, 88, 0, 0),
 		align = Enum.TextXAlignment.Right,
 		truncate = true,
 	})
 
-	-- items: categorías + Buscar + Pegatinas, en scroll horizontal
-	local itemsX = 92
+	-- items: categorías + Pegatinas + Buscar, con scroll horizontal
+	local itemsX = 88
 	local items = Renderer.tag(mk("ScrollingFrame", {
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
@@ -2154,21 +2293,23 @@ function Panel.new(gui, host, widgets, opts)
 	for _, cat in ipairs(CATEGORY_ORDER) do
 		if byCat[cat] then
 			order = order + 1
-			self:barItem(cat, CATEGORY_LABELS[cat] or cat, order, function(btn)
+			self:barItem(cat, CATEGORY_LABELS[cat] or cat, order, Icons.get(cat), function(btn)
 				self:toggleCategoryWindow(cat, btn)
 			end)
 		end
 	end
 	if self.widgets then
 		order = order + 1
-		self:barItem("widget", "Pegatinas", order, function()
+		self:barItem("widget", "Pegatinas", order, Icons.get("widget"), function()
 			self:toggleWidgetsWindow()
 		end)
 	end
 	order = order + 1
-	self:barItem("buscar", "Buscar", order, function()
-		self:toggleSearchWindow()
+	self:barItem("buscar", "Buscar", order, Icons.get("search"), function()
+		self:setSearch(not self.searchActive)
 	end)
+
+	self:buildSearchBox(itemsX, rightW)
 
 	-- reloj de la barra: 1 Hz, solo mientras la barra existe
 	task.spawn(function()
@@ -2186,8 +2327,8 @@ function Panel.new(gui, host, widgets, opts)
 		end
 	end)
 
-	-- móvil: pestaña-cortina. Deslizar de arriba hacia abajo (una corriente
-	-- como la de "desliza para desbloquear", pero arriba) abre la barra.
+	-- móvil: pestaña-cortina. Deslizar de arriba hacia abajo (como cerrar
+	-- una cortina) abre la barra.
 	if touch then
 		local handle = Renderer.tag(mk("TextButton", {
 			Name = "Cortina",
@@ -2202,7 +2343,6 @@ function Panel.new(gui, host, widgets, opts)
 		}), "cortina")
 		Renderer.corner(handle, 6)
 		Renderer.edge(handle).Enabled = false
-		-- agarre ámbar: la invitación a tirar
 		local grip = Renderer.tag(mk("Frame", {
 			BackgroundColor3 = c3(C.accent),
 			BorderSizePixel = 0,
@@ -2266,36 +2406,53 @@ function Panel.new(gui, host, widgets, opts)
 	return self
 end
 
---- Un item de la barra: texto plano; dorado mientras su ventana está abierta.
-function Panel:barItem(id, label, order, onClick)
+--- Un item de la barra: icono PNG opcional + texto. Abierto = ámbar neon.
+function Panel:barItem(id, label, order, iconId, onClick)
 	local C = Theme.colors
-	local M = Styles.metrics
 
 	local btn = Renderer.tag(mk("TextButton", {
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Text = label,
-		Font = Enum.Font[Styles.text.fontBar],
-		TextSize = 12,
-		TextColor3 = c3(C.ash),
+		Text = "",
 		AutomaticSize = Enum.AutomaticSize.X,
-		Size = UDim2.new(0, 0, 1, -8),
+		Size = UDim2.new(0, 0, 1, -6),
 		LayoutOrder = order,
 		AutoButtonColor = false,
 	}), "barra/items/" .. id)
 	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 9)
-	pad.PaddingRight = UDim.new(0, 9)
+	pad.PaddingLeft = UDim.new(0, 8)
+	pad.PaddingRight = UDim.new(0, 8)
 	pad.Parent = btn
 
+	local img = nil
+	if iconId then
+		img = Renderer.iconImg(btn, "barra/items/" .. id, iconId, C.ash, 11)
+		img.Position = UDim2.new(0, 0, 0.5, 0)
+	end
+
+	local lbl = Renderer.label(btn, "barra/items/" .. id .. "/texto", label, {
+		font = Styles.text.fontBar,
+		size = 12,
+		color = C.ash,
+		size2d = UDim2.new(0, 0, 1, 0),
+		pos = UDim2.new(0, img and 16 or 0, 0, 0),
+	})
+	lbl.AutomaticSize = Enum.AutomaticSize.X
+
 	btn.MouseEnter:Connect(function()
-		if not self.windows[id] then
-			btn.TextColor3 = c3(C.bone)
+		if not self:isOpen(id) then
+			lbl.TextColor3 = c3(C.bone)
+			if img then
+				img.ImageColor3 = c3(C.bone)
+			end
 		end
 	end)
 	btn.MouseLeave:Connect(function()
-		if not self.windows[id] then
-			btn.TextColor3 = c3(C.ash)
+		if not self:isOpen(id) then
+			lbl.TextColor3 = c3(C.ash)
+			if img then
+				img.ImageColor3 = c3(C.ash)
+			end
 		end
 	end)
 	btn.Activated:Connect(function()
@@ -2303,17 +2460,259 @@ function Panel:barItem(id, label, order, onClick)
 	end)
 
 	btn.Parent = self.itemsFrame
-	self.items[id] = btn
+	self.items[id] = {btn = btn, label = lbl, icon = img, glow = nil}
 	return btn
 end
 
---- Repinta los items: dorado el que tiene ventana abierta.
+function Panel:isOpen(id)
+	if id == "buscar" then
+		return self.searchActive
+	end
+	return self.windows[id] ~= nil
+end
+
+--- Repinta los items: el que tiene ventana abierta (o búsqueda) brilla ámbar.
 function Panel:refreshBarItems()
 	local C = Theme.colors
-	for id, btn in pairs(self.items) do
-		local open = self.windows[id] ~= nil
-		btn.TextColor3 = c3(open and C.accent or C.ash)
+	for id, it in pairs(self.items) do
+		local open = self:isOpen(id)
+		local color = open and C.accent or C.ash
+		it.label.TextColor3 = c3(color)
+		if it.icon then
+			it.icon.ImageColor3 = c3(color)
+		end
+		if open and not it.glow then
+			it.glow = Renderer.glow(it.label, C.accent, 0.55)
+		elseif not open and it.glow then
+			it.glow:Destroy()
+			it.glow = nil
+		end
 	end
+end
+
+-- -- búsqueda inline ---------------------------------------------------------------------
+
+--- El item Buscar → textbox dentro de la barra + dropdown fino.
+function Panel:buildSearchBox(itemsX, rightW)
+	local C = Theme.colors
+	local H = Styles.metrics.barHeight
+
+	-- el textbox ocupa la zona de items mientras está activo
+	local wrap = Renderer.tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, -(itemsX + rightW + 24), 1, 0),
+		Position = UDim2.new(0, itemsX, 0, 0),
+		ClipsDescendants = false,
+		Visible = false,
+	}), "barra/buscar")
+	wrap.Parent = self.root
+
+	local box = Renderer.tag(mk("TextBox", {
+		BackgroundColor3 = c3(C.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, -8, 1, -10),
+		Position = UDim2.new(0, 4, 0, 5),
+		Font = Enum.Font[Styles.text.fontBar],
+		TextSize = 12,
+		TextColor3 = c3(C.bone),
+		PlaceholderColor3 = c3(C.ash),
+		PlaceholderText = "Filtrá módulos y pegatinas…",
+		Text = "",
+		ClearTextOnFocus = false,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}), "barra/buscar/caja")
+	Renderer.corner(box, 6)
+	local stroke = Renderer.edge(box)
+	stroke.Transparency = 0.4
+	local bpad = Instance.new("UIPadding")
+	bpad.PaddingLeft = UDim.new(0, 26)
+	bpad.PaddingRight = UDim.new(0, 8)
+	bpad.Parent = box
+	local sicon = Renderer.iconImg(box, "barra/buscar", Icons.get("search"), C.ash, 11)
+	if sicon then
+		sicon.AnchorPoint = Vector2.new(0.5, 0.5)
+		sicon.Position = UDim2.new(0, 13, 0.5, 0)
+	end
+	box.Parent = wrap
+	self.searchBox = box
+	self.searchWrap = wrap
+
+	-- tap/click fuera = cerrar la búsqueda (el catcher va debajo del dropdown)
+	local catcher = Renderer.tag(mk("TextButton", {
+		BackgroundTransparency = 1,
+		Text = "",
+		Size = UDim2.new(1, 0, 1, 0),
+		Visible = false,
+		ZIndex = 45,
+	}), "barra/buscar/fuera")
+	catcher.Parent = self.gui
+	catcher.Activated:Connect(function()
+		self:setSearch(false)
+	end)
+	self.searchCatcher = catcher
+
+	-- dropdown de resultados: fino, bajo la barra
+	local drop = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.panel),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(300, 0),
+		Position = UDim2.new(0, itemsX, 0, H + 6),
+		Visible = false,
+		ZIndex = 50,
+	}), "barra/buscar/drop")
+	Renderer.corner(drop)
+	Renderer.edge(drop)
+	drop.Parent = self.gui -- fuera de la barra: la barra recorta
+
+	local listD = Renderer.tag(mk("ScrollingFrame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, -8, 1, -8),
+		Position = UDim2.new(0, 4, 0, 4),
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollBarThickness = 2,
+		ScrollBarImageColor3 = c3(C.line),
+	}), "barra/buscar/drop/lista")
+	local dl = Instance.new("UIListLayout")
+	dl.SortOrder = Enum.SortOrder.LayoutOrder
+	dl.Padding = UDim.new(0, 2)
+	dl.Parent = listD
+	listD.Parent = drop
+	self.searchDrop = drop
+	self.searchList = listD
+
+	box:GetPropertyChangedSignal("Text"):Connect(function()
+		self:renderResults(box.Text)
+	end)
+	box.FocusLost:Connect(function(_, io)
+		if io and io.KeyCode == Enum.KeyCode.Escape then
+			self:setSearch(false)
+		end
+	end)
+end
+
+function Panel:setSearch(v)
+	if v == self.searchActive then
+		return
+	end
+	self.searchActive = v
+	self.itemsFrame.Visible = not v
+	self.searchWrap.Visible = v
+	self.searchDrop.Visible = v
+	self.searchCatcher.Visible = v
+	if v then
+		self.searchBox.Text = ""
+		self:renderResults("")
+		task.defer(function()
+			self.searchBox:CaptureFocus()
+		end)
+	else
+		self.searchBox:ReleaseFocus()
+		self:purgeWatchers("search")
+	end
+	self:refreshBarItems()
+end
+
+--- Filas finas del dropdown: icono categoría + título + estado.
+function Panel:renderResults(q)
+	local C = Theme.colors
+	local list = self.searchList
+	self:purgeWatchers("search")
+	for _, ch in ipairs(list:GetChildren()) do
+		if ch:IsA("GuiObject") then
+			ch:Destroy()
+		end
+	end
+
+	q = (q or ""):lower()
+	local count = 0
+	local function makeRow(kind, id, title, catLabel, catIcon, order, on)
+		count = count + 1
+		local row = Renderer.tag(mk("TextButton", {
+			BackgroundColor3 = c3(C.raised),
+			BorderSizePixel = 0,
+			Text = "",
+			Size = UDim2.new(1, 0, 0, 24),
+			LayoutOrder = order,
+			AutoButtonColor = false,
+		}), "barra/buscar/fila/" .. kind .. "/" .. id)
+		Renderer.corner(row, 5)
+
+		local x = 7
+		local ic = Renderer.iconImg(row, "barra/buscar/fila/" .. id, Icons.get(catIcon or "misc"), C.ash, 10)
+		if ic then
+			ic.Position = UDim2.new(0, 7, 0.5, 0)
+			x = 22
+		end
+		Renderer.label(row, "barra/buscar/fila/" .. id .. "/t", title, {
+			font = Styles.text.fontBar,
+			size = 12,
+			size2d = UDim2.new(1, -(x + 96), 1, 0),
+			pos = UDim2.new(0, x, 0, 0),
+			truncate = true,
+		})
+		Renderer.label(row, "barra/buscar/fila/" .. id .. "/c", catLabel, {
+			font = Styles.text.fontBar,
+			size = 10,
+			color = C.ash,
+			size2d = UDim2.new(0, 72, 1, 0),
+			pos = UDim2.new(1, -92, 0, 0),
+			align = Enum.TextXAlignment.Right,
+			truncate = true,
+		})
+		-- indicador de prendido (pegatinas: punto al estar visible)
+		local onDot = Renderer.tag(mk("Frame", {
+			BackgroundColor3 = c3(C.accent),
+			BorderSizePixel = 0,
+			Size = UDim2.fromOffset(6, 6),
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(1, -12, 0.5, 0),
+			Visible = on == true,
+		}), "barra/buscar/fila/" .. id .. "/on")
+		Renderer.corner(onDot, 3)
+		onDot.Parent = row
+		row.Parent = list
+		return row, onDot
+	end
+
+	for _, mod in ipairs(self.host.modules) do
+		local title = (mod.title or mod.id)
+		local cat = mod.category or "misc"
+		local catLabel = CATEGORY_LABELS[cat] or cat
+		if q == ""
+			or title:lower():find(q, 1, true)
+			or mod.id:lower():find(q, 1, true)
+			or catLabel:lower():find(q, 1, true) then
+			local _, dot = makeRow("mod", mod.id, title, catLabel, cat, count, self.host.isEnabled(mod))
+			local m = mod
+			dot.Parent.Activated:Connect(function()
+				self.host.toggle(m)
+			end)
+			self:watchEnabled(mod.id, "search", function(on)
+				dot.Visible = on
+			end)
+		end
+	end
+	for _, def in ipairs(self.widgets and self.widgets:list() or {}) do
+		if q == "" or def.title:lower():find(q, 1, true) then
+			local visible = self.widgets:isVisible(def.id)
+			local _, dot = makeRow("sticker", def.id, def.title, "Pegatina", "widget", count + 100, visible)
+			local d = def
+			dot.Parent.Activated:Connect(function()
+				self.widgets:toggle(d.id)
+				dot.Visible = self.widgets:isVisible(d.id)
+			end)
+		end
+	end
+
+	if count == 0 then
+		local n = Renderer.note(list, "barra/buscar/vacio", {id = "vacio", kind = "note", text = "Sin resultados para «" .. q .. "»."})
+		n.instance.LayoutOrder = 1
+	end
+
+	local rows = math.min(math.max(count, 1), 8)
+	self.searchDrop.Size = UDim2.fromOffset(300, rows * 26 + 10)
 end
 
 -- -- ventanas -----------------------------------------------------------------------
@@ -2328,10 +2727,8 @@ function Panel:_spawnWindow(id, label, populate, spawn)
 	local win = CategoryWindow.new(self.gui, {
 		id = id,
 		label = label,
+		icon = Icons.get(spawn and spawn.icon or id),
 		populate = populate,
-		searchable = spawn and spawn.searchable,
-		searchPlaceholder = spawn and spawn.searchPlaceholder,
-		searchChanged = spawn and spawn.searchChanged,
 		onClose = function(w)
 			self.windows[w.id] = nil
 			self:purgeWatchers("win:" .. w.id)
@@ -2352,7 +2749,7 @@ function Panel:_spawnWindow(id, label, populate, spawn)
 	return win, true
 end
 
---- Debajo del item clickeado (dropdown), arrastrable después.
+--- Debajo del item clickeado; el item es el interruptor (no hay ×).
 function Panel:toggleCategoryWindow(cat, btn)
 	if self.windows[cat] then
 		self.windows[cat]:close()
@@ -2362,11 +2759,11 @@ function Panel:toggleCategoryWindow(cat, btn)
 	local itemsAbs = btn and btn.AbsolutePosition or Vector2.new(200, 0)
 	local label = CATEGORY_LABELS[cat] or cat
 	self:_spawnWindow(cat, label, function(content, scope)
-		self:purgeWatchers(scope) -- seguro si repopula
+		self:purgeWatchers(scope)
 		for i, mod in ipairs(mods) do
 			self:renderModule(content, mod, i, scope)
 		end
-	end, {at = Vector2.new(itemsAbs.X - 24, Styles.metrics.barHeight + 6)})
+	end, {at = Vector2.new(itemsAbs.X - 24, Styles.metrics.barHeight + 6), icon = cat})
 end
 
 function Panel:toggleWidgetsWindow()
@@ -2383,53 +2780,9 @@ function Panel:toggleWidgetsWindow()
 	end, {at = Vector2.new(guiSize.X - Styles.metrics.windowWidth - 12, Styles.metrics.barHeight + 6)})
 end
 
-function Panel:toggleSearchWindow()
-	if self.windows["buscar"] then
-		self.windows["buscar"]:focusSearchBox()
-		self.windows["buscar"]:focus()
-		return
-	end
-	local guiSize = self.gui.AbsoluteSize
-	local w = Styles.metrics.windowWidth
-	local win
-	win = self:_spawnWindow("buscar", "Buscar", function(content, scope, q)
-		self:purgeWatchers(scope)
-		q = (q or ""):lower()
-		local i = 0
-		for _, mod in ipairs(self.host.modules) do
-			local title = (mod.title or mod.id):lower()
-			local catLabel = (CATEGORY_LABELS[mod.category or "misc"] or ""):lower()
-			if q == "" or title:find(q, 1, true) or mod.id:lower():find(q, 1, true) or catLabel:find(q, 1, true) then
-				i = i + 1
-				self:renderModule(content, mod, i, scope)
-			end
-		end
-		for _, def in ipairs(self.widgets and self.widgets:list() or {}) do
-			if q == "" or def.title:lower():find(q, 1, true) then
-				i = i + 1
-				self:renderWidget(content, def, 100 + i, scope)
-			end
-		end
-		if i == 0 then
-			local n = Renderer.note(content, "panel/buscar/vacio", {id = "vacio", kind = "note", text = "Sin resultados para «" .. q .. "»."})
-			n.instance.LayoutOrder = 1
-		end
-	end, {
-		at = Vector2.new(guiSize.X / 2 - w / 2, Styles.metrics.barHeight + 6),
-		searchable = true,
-		searchPlaceholder = "Buscar módulos, opciones, pegatinas…",
-		searchChanged = function(w2, _text)
-			w2:repopulate()
-		end,
-	})
-	task.defer(function()
-		win:focusSearchBox()
-	end)
-end
+-- -- fila de módulo: el recuadrito es para la KEYBIND ----------------------------
 
--- -- fila de módulo (en ventanas): opciones EN LÍNEA ----------------------------------
-
---- module → background, title, icon(tile), toggle, expand, drawer.
+--- module → row con letra de bind, título, toggle, + drawer en línea.
 function Panel:renderModule(parent, mod, order, scope)
 	local C = Theme.colors
 	local host = self.host
@@ -2456,13 +2809,36 @@ function Panel:renderModule(parent, mod, order, scope)
 	}), path .. "/head")
 	head.Parent = row
 
-	local tile, letra = Renderer.tile(head, path .. "/icono", mod.icon or (mod.title or mod.id):sub(1, 1), 20)
-	tile.Position = UDim2.new(0, 8, 0.5, -10)
+	-- tecla del keybind (o nada si el módulo no tiene): nunca la inicial
+	local bind = mod.bind and tostring(mod.bind):upper() or nil
+	local titleX = 12
+	local keyTile, keyLetter = nil, nil
+	if bind then
+		keyTile = Renderer.tag(mk("Frame", {
+			BackgroundColor3 = c3(C.panel),
+			BorderSizePixel = 0,
+			Size = UDim2.fromOffset(18, 18),
+			Position = UDim2.new(0, 8, 0.5, -9),
+			ZIndex = 2,
+		}), path .. "/tecla")
+		Renderer.corner(keyTile, 5)
+		local ks = Renderer.edge(keyTile)
+		ks.Transparency = 0.45
+		keyLetter = Renderer.label(keyTile, path .. "/tecla/l", bind:sub(1, 2), {
+			font = Styles.text.fontBar,
+			size = 10,
+			color = C.ash,
+			size2d = UDim2.new(1, 0, 1, 0),
+			align = Enum.TextXAlignment.Center,
+		})
+		keyTile.Parent = head
+		titleX = 34
+	end
 
 	Renderer.label(head, path .. "/title", mod.title or mod.id, {
 		size = Styles.text.dim,
-		size2d = UDim2.new(1, -104, 1, 0),
-		pos = UDim2.new(0, 36, 0, 0),
+		size2d = UDim2.new(1, -(titleX + 104), 1, 0),
+		pos = UDim2.new(0, titleX, 0, 0),
 		truncate = true,
 	})
 
@@ -2475,7 +2851,7 @@ function Panel:renderModule(parent, mod, order, scope)
 		TextColor3 = c3(C.ash),
 		Size = UDim2.new(0, 20, 1, 0),
 		Position = UDim2.new(1, -20, 0, 0),
-		Visible = hasOptions,
+		Visible = hasOptions or mod.description ~= nil,
 	}), path .. "/expand")
 	plus.Parent = head
 
@@ -2527,7 +2903,7 @@ function Panel:renderModule(parent, mod, order, scope)
 
 	local expanded = false
 	local function setExpanded(v)
-		if not hasOptions then
+		if not (hasOptions or mod.description) then
 			return
 		end
 		expanded = v
@@ -2538,7 +2914,6 @@ function Panel:renderModule(parent, mod, order, scope)
 		TweenService:Create(plus, TweenInfo.new(0.12), {Rotation = v and 45 or 0, TextColor3 = c3(v and C.accent or C.ash)}):Play()
 	end
 
-	-- click en el cuerpo = activar; "+" = desplegar en línea
 	head.Activated:Connect(function()
 		host.toggle(mod)
 	end)
@@ -2548,7 +2923,9 @@ function Panel:renderModule(parent, mod, order, scope)
 
 	local function applyEnabled(on)
 		stroke.Enabled = on
-		letra.TextColor3 = c3(on and C.accent or C.ash)
+		if keyLetter then
+			keyLetter.TextColor3 = c3(on and C.accent or C.ash)
+		end
 	end
 	self:watchEnabled(mod.id, scope, function(on)
 		applyEnabled(on)
@@ -2567,53 +2944,170 @@ function Panel:renderModule(parent, mod, order, scope)
 	return row
 end
 
--- -- filas de pegatinas ---------------------------------------------------------------
+-- -- filas de pegatinas: ⋮ abre su configuración en línea ---------------------
 
 function Panel:renderWidget(parent, def, order, scope)
 	local C = Theme.colors
 	local path = "panel/widget/" .. def.id
+	local H = 38
 
-	local row = Renderer.tag(mk("TextButton", {
+	local row = Renderer.tag(mk("Frame", {
 		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
-		Text = "",
-		Size = UDim2.new(1, 0, 0, 34),
+		Size = UDim2.new(1, 0, 0, H),
+		AutomaticSize = Enum.AutomaticSize.Y,
 		LayoutOrder = order,
-		AutoButtonColor = false,
 	}), path)
 	Renderer.corner(row, 6)
 
-	local tile, letra = Renderer.tile(row, path .. "/icono", def.title:sub(1, 1), 20)
-	tile.Position = UDim2.new(0, 8, 0.5, -10)
-	letra.TextColor3 = c3(C.accent)
+	local head = Renderer.tag(mk("TextButton", {
+		BackgroundTransparency = 1,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, H),
+		AutoButtonColor = false,
+	}), path .. "/head")
+	head.Parent = row
 
-	Renderer.label(row, path .. "/title", def.title, {
+	-- pastilla con inicial de la pegatina (perdón: aquí sí va letra,
+	-- el recuadro de letra/KEY solo es de los módulos)
+	local tile = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.panel),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(20, 20),
+		Position = UDim2.new(0, 9, 0, 9),
+	}), path .. "/pastilla")
+	Renderer.corner(tile, 6)
+	tile.Parent = head
+	Renderer.label(tile, path .. "/pastilla/l", def.title:sub(1, 1), {
+		font = Styles.text.fontBar,
+		size = 12,
+		color = C.accent,
+		size2d = UDim2.new(1, 0, 1, 0),
+		align = Enum.TextXAlignment.Center,
+	})
+
+	Renderer.label(head, path .. "/title", def.title, {
 		size = Styles.text.dim,
-		size2d = UDim2.new(1, -70, 1, 0),
-		pos = UDim2.new(0, 36, 0, 0),
+		size2d = UDim2.new(1, -(40 + 60), 1, -4),
+		pos = UDim2.new(0, 40, 0, 1),
 		truncate = true,
 	})
+	if def.description then
+		Renderer.label(head, path .. "/hint", def.description, {
+			size = 9,
+			color = C.ash,
+			size2d = UDim2.new(1, -(40 + 64), 0, 10),
+			pos = UDim2.new(0, 40, 1, -13),
+			truncate = true,
+		})
+	end
 
 	local indicator = Renderer.tag(mk("Frame", {
 		BackgroundColor3 = c3(C.accent),
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(7, 7),
-		Position = UDim2.new(1, -18, 0.5, -3),
-		Visible = false,
+		Position = UDim2.new(1, -18, 0, 15),
+		Visible = self.widgets:isVisible(def.id),
 	}), path .. "/indicator")
 	Renderer.corner(indicator, 4)
-	indicator.Parent = row
+	indicator.Parent = head
 
-	row.MouseEnter:Connect(function()
-		row.BackgroundColor3 = c3(C.line)
-	end)
-	row.MouseLeave:Connect(function()
-		row.BackgroundColor3 = c3(C.raised)
-	end)
-	row.Activated:Connect(function()
+	-- ⋮ configuración (solo si la pegatina declara opciones)
+	local hasSpec = def.spec and #def.spec > 0
+	local dots = nil
+	if hasSpec then
+		dots = Renderer.tag(mk("TextButton", {
+			BackgroundTransparency = 1,
+			Text = Icons.get("dots") and "" or "…",
+			Font = Enum.Font[Styles.text.fontBold],
+			TextSize = 14,
+			TextColor3 = c3(C.ash),
+			Size = UDim2.new(0, 18, 0, H),
+			Position = UDim2.new(1, -40, 0, 0),
+			AutoButtonColor = false,
+		}), path .. "/puntos")
+		local dimg = Renderer.iconImg(dots, path .. "/puntos", Icons.get("dots"), C.ash, 12)
+		if dimg then
+			dimg.Position = UDim2.new(0.5, 0, 0.5, 0)
+			dimg.Size = UDim2.fromOffset(3, 12) -- vertical
+		end
+		dots.Parent = head
+		dots.MouseEnter:Connect(function()
+			if dimg then
+				dimg.ImageColor3 = c3(C.bone)
+			else
+				dots.TextColor3 = c3(C.bone)
+			end
+		end)
+		dots.MouseLeave:Connect(function()
+			if dimg then
+				dimg.ImageColor3 = c3(C.ash)
+			else
+				dots.TextColor3 = c3(C.ash)
+			end
+		end)
+	end
+
+	local drawer = Renderer.tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		Position = UDim2.new(0, 0, 0, H),
+		Visible = false,
+	}), path .. "/drawer")
+	local dl = Instance.new("UIListLayout")
+	dl.SortOrder = Enum.SortOrder.LayoutOrder
+	dl.Padding = UDim.new(0, 4)
+	dl.Parent = drawer
+	local dp = Instance.new("UIPadding")
+	dp.PaddingLeft = UDim.new(0, 10)
+	dp.PaddingRight = UDim.new(0, 10)
+	dp.PaddingBottom = UDim.new(0, 8)
+	dp.Parent = drawer
+	drawer.Parent = row
+
+	local built = false
+	local function buildDrawer()
+		if built then
+			return
+		end
+		built = true
+		local sep = Renderer.separator(drawer, path .. "/sep")
+		sep.instance.LayoutOrder = 0
+		for i, node in ipairs(def.spec or {}) do
+			local n = node
+			local api = Renderer.toggle(drawer, path .. "/opt/" .. n.id, n, function()
+				return def.state and def.state[n.id]
+			end, function(v)
+				def.state[n.id] = v
+				pcall(function()
+					self.widgets:getApi(def.id).refresh()
+				end)
+			end)
+			api.instance.Size = UDim2.new(1, 0, 0, 26)
+			api.instance.LayoutOrder = 1 + i
+		end
+	end
+
+	head.Activated:Connect(function()
 		self.widgets:toggle(def.id)
 		indicator.Visible = self.widgets:isVisible(def.id)
 	end)
+	head.MouseEnter:Connect(function()
+		TweenService:Create(row, TweenInfo.new(0.08), {BackgroundColor3 = c3(C.line)}):Play()
+	end)
+	head.MouseLeave:Connect(function()
+		TweenService:Create(row, TweenInfo.new(0.1), {BackgroundColor3 = c3(C.raised)}):Play()
+	end)
+	if dots then
+		dots.Activated:Connect(function()
+			local v = not drawer.Visible
+			if v then
+				buildDrawer()
+			end
+			drawer.Visible = v
+		end)
+	end
 
 	row.Parent = parent
 	return row
@@ -2636,6 +3130,9 @@ function Panel:_animate(v)
 		})
 		self._tween:Play()
 	else
+		if self.searchActive then
+			self:setSearch(false)
+		end
 		for _, w in pairs(self.windows) do
 			w.instance.Visible = false
 		end
@@ -2674,11 +3171,7 @@ function Panel:focusSearch()
 	if not self.root.Visible then
 		self:setVisible(true)
 	end
-	if not self.windows["buscar"] then
-		self:toggleSearchWindow()
-	else
-		self.windows["buscar"]:focusSearchBox()
-	end
+	self:setSearch(true)
 end
 
 -- -- watchers --------------------------------------------------------------------------
@@ -2878,6 +3371,45 @@ function Renderer.label(parent, path, str, opts)	opts = opts or {}
 	end
 	l.Parent = parent
 	return l
+end
+
+--- Texto "neon": un hilo de borde en el color del acento (Contextual =
+--- solo el texto), suave — 0.55..0.75 funciona bien.
+function Renderer.glow(label, color, transparency)
+	local stroke = Instance.new("UIStroke")
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+	stroke.Thickness = 1
+	stroke.Transparency = transparency or 0.6
+	stroke.Color = c3(color)
+	stroke.Parent = label
+	return stroke
+end
+
+--- Gradiente de color sobre el texto (marfil→ámbar, etc).
+function Renderer.gradientText(label, from, to, rotation)
+	local grad = Instance.new("UIGradient")
+	grad.Color = ColorSequence.new(c3(from), c3(to))
+	grad.Rotation = rotation or 0
+	grad.Parent = label
+	return grad
+end
+
+--- Icono PNG tintado. `iconId` puede venir de Icons.get(...) o ser nil
+--- (en ese caso no se crea nada y devuelve nil).
+function Renderer.iconImg(parent, path, iconId, tintColor, size)
+	if not iconId then
+		return nil
+	end
+	local img = tag(mk("ImageLabel", {
+		BackgroundTransparency = 1,
+		Image = iconId,
+		ImageColor3 = c3(tintColor),
+		Size = UDim2.fromOffset(size or 12, size or 12),
+		ScaleType = Enum.ScaleType.Fit,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+	}), path .. "/icon")
+	img.Parent = parent
+	return img
 end
 
 ------------------------------------------------------------- conexiones
@@ -3700,7 +4232,7 @@ Styles.accents = {
 -- Métrica del sistema. Tamaños escritos a mano en otro archivo = bug.
 Styles.metrics = {
 	-- barra superior: fina, a todo lo ancho, siempre visible arriba
-	barHeight = 36,
+	barHeight = 32,
 	-- ventanas flotantes (categorías, buscador, pegatinas): densas,
 	-- infinitas, arrastrables a cualquier lado
 	windowWidth = 264,
@@ -3819,6 +4351,11 @@ local function sticker(gui, path, def)
 		truncate = true,
 	})
 
+	-- brillo ámbar suave si la pegatina lo pide (estilo neon)
+	if def.valueGlow then
+		Renderer.glow(valor, C.accent, 0.8)
+	end
+
 	-- segunda línea opcional (ej. reloj: día y fecha)
 	local sub = nil
 	if def.sub then
@@ -3836,10 +4373,10 @@ local function sticker(gui, path, def)
 	local st = {dead = false, conn = nil, thread = nil}
 
 	local function refreshNow()
-		local ok, txt = pcall(def.read)
+		local ok, txt = pcall(def.read, def)
 		valor.Text = ok and tostring(txt) or "—"
 		if sub and def.sub then
-			local ok2, txt2 = pcall(def.sub)
+			local ok2, txt2 = pcall(def.sub, def)
 			sub.Text = ok2 and tostring(txt2) or ""
 		end
 	end
@@ -3917,13 +4454,28 @@ local REGISTRY = {
 		height = 58,
 		valueSize = 20,
 		valueFont = Styles.text.fontBar,
+		valueGlow = true,
 		width = 148,
-		read = function()
+		spec = {
+			{id = "h24", kind = "toggle", label = "Formato 24 horas", default = false},
+			{id = "segs", kind = "toggle", label = "Segundos", default = false},
+		},
+		read = function(def)
 			local t = os.date("*t")
+			local st = def.state or {}
+			if st.h24 then
+				if st.segs then
+					return string.format("%02d:%02d:%02d", t.hour, t.min, t.sec)
+				end
+				return string.format("%02d:%02d", t.hour, t.min)
+			end
 			local ap = t.hour < 12 and "a.m." or "p.m."
 			local h = t.hour % 12
 			if h == 0 then
 				h = 12
+			end
+			if st.segs then
+				return string.format("%d:%02d:%02d %s", h, t.min, t.sec, ap)
 			end
 			return string.format("%d:%02d %s", h, t.min, ap)
 		end,
@@ -4008,6 +4560,14 @@ function Widgets.new(gui)
 	self.gui = gui
 	self.live = {}
 	self.defs = REGISTRY
+	for _, def in ipairs(self.defs) do
+		if def.spec and not def.state then
+			def.state = {}
+			for _, node in ipairs(def.spec) do
+				def.state[node.id] = node.default
+			end
+		end
+	end
 	return self
 end
 
@@ -4085,6 +4645,7 @@ return Widgets
 
 local __cache = {}
 local __g = (getgenv and getgenv()) or _G
+__g.plv_base = "https://raw.githubusercontent.com/XzAngel19/PolloV2/arena/01a041b8-pollov2/"
 
 do -- re-ejecutar nunca deja dos menús vivos
 	local prev = rawget(__g, "PolloV2")
