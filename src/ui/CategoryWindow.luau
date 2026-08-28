@@ -54,7 +54,7 @@ function CategoryWindow.new(gui, opts)
 		ClipsDescendants = true,
 	}), chrome)
 	Renderer.corner(win)
-	Renderer.edge(win)
+	Renderer.edge(win, C.accentDim, 0.35) -- keyline con carácter (outlines serias)
 	win.Parent = gui
 	self.instance = win
 
@@ -76,6 +76,15 @@ function CategoryWindow.new(gui, opts)
 	})
 	cap.Parent = header
 
+	-- línea base ámbar bajo la cabecera, finita
+	local headLine = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.accentDim),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 1),
+		Position = UDim2.new(0, 0, 1, -1),
+	}), chrome .. "/header/linea")
+	headLine.Parent = header
+
 	-- icono de categoría en el header (PNG via Icons; si no hay, solo texto)
 	local titleX = 10
 	if opts.icon then
@@ -93,13 +102,15 @@ function CategoryWindow.new(gui, opts)
 		titleX = 28
 	end
 
-	Renderer.label(header, chrome .. "/title", opts.label, {
-		bold = true,
-		size = Styles.text.dim,
+	local tlabel = Renderer.label(header, chrome .. "/title", opts.label, {
+		font = Styles.text.fontBar,
+		size = 13,
+		color = C.bone,
 		size2d = UDim2.new(1, -(titleX + 12), 1, 0),
 		pos = UDim2.new(0, titleX, 0, 0),
 		truncate = true,
 	})
+	Renderer.glow(tlabel, Renderer.NEON, 0.85)
 
 	-- sin ×: la ventana se cierra volviendo a tocar su item en la barra
 

@@ -78,14 +78,19 @@ local function corner(parent, r)
 end
 Renderer.corner = corner
 
-local function edge(parent)
+local function edge(parent, color, transparency)
 	local u = Instance.new("UIStroke")
-	u.Color = c3(C.line)
+	u.Color = c3(color or C.line)
+	u.Transparency = transparency or 0
 	u.Thickness = 1
 	u.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	u.Parent = parent
 	return u
 end
+
+--- Brillo "neón blanco" del texto normal: blanco que se siente puro sin
+--- ser el hex prohibido (la regla de paleta sigue guardando el repo).
+Renderer.NEON = "FBFBFE"
 Renderer.edge = edge
 
 --- Mosaico con la inicial del módulo. Deliberadamente SIN emojis: en

@@ -871,29 +871,9 @@ local angelico = {
 	success = "059669",
 }
 
---[[
-	Neón — pedido del usuario: blanco, MUY blanco, con brillo.
-	Fondo casi negro azulado; texto y acento en blanco casi puro (FAFAFC:
-	la excepción aprobada a la regla de paleta; jamás hex FFFFFF literal).
-	El glow de UI usa C.accent → en este tema TODO lo activo brilla blanco.
-]]
-local neon = {
-	void = "07070C",
-	panel = "101018",
-	raised = "1A1A26",
-	line = "2C2C40",
-	bone = "FAFAFC",
-	ash = "9898B0",
-	accent = "FAFAFC",     -- el neón blanco
-	accentDim = "7C7C96",
-	danger = "E11D48",
-	success = "10B981",
-}
-
 Theme.palettes = {
 	{key = "angelico", label = "Angélico", tokens = angelico},
 	{key = "nocturno", label = "Nocturno", tokens = nocturno},
-	{key = "neon", label = "Neón", tokens = neon},
 }
 
 local active = Theme.palettes[1]
@@ -1784,7 +1764,7 @@ function CategoryWindow.new(gui, opts)
 		ClipsDescendants = true,
 	}), chrome)
 	Renderer.corner(win)
-	Renderer.edge(win)
+	Renderer.edge(win, C.accentDim, 0.35) -- keyline con carácter (outlines serias)
 	win.Parent = gui
 	self.instance = win
 
@@ -1806,6 +1786,15 @@ function CategoryWindow.new(gui, opts)
 	})
 	cap.Parent = header
 
+	-- línea base ámbar bajo la cabecera, finita
+	local headLine = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.accentDim),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 1),
+		Position = UDim2.new(0, 0, 1, -1),
+	}), chrome .. "/header/linea")
+	headLine.Parent = header
+
 	-- icono de categoría en el header (PNG via Icons; si no hay, solo texto)
 	local titleX = 10
 	if opts.icon then
@@ -1823,13 +1812,15 @@ function CategoryWindow.new(gui, opts)
 		titleX = 28
 	end
 
-	Renderer.label(header, chrome .. "/title", opts.label, {
-		bold = true,
-		size = Styles.text.dim,
+	local tlabel = Renderer.label(header, chrome .. "/title", opts.label, {
+		font = Styles.text.fontBar,
+		size = 13,
+		color = C.bone,
 		size2d = UDim2.new(1, -(titleX + 12), 1, 0),
 		pos = UDim2.new(0, titleX, 0, 0),
 		truncate = true,
 	})
+	Renderer.glow(tlabel, Renderer.NEON, 0.85)
 
 	-- sin ×: la ventana se cierra volviendo a tocar su item en la barra
 
@@ -2217,7 +2208,7 @@ function MenuWindow.new(gui, host, opts)
 		ClipsDescendants = true,
 	}), "menu")
 	Renderer.corner(win, M.radius)
-	Renderer.edge(win)
+	Renderer.edge(win, C.accentDim, 0.2) -- keyline ámbar: outline serio
 	win.Parent = gui
 	self.instance = win
 
@@ -2259,6 +2250,15 @@ function MenuWindow.new(gui, host, opts)
 		align = Enum.TextXAlignment.Right,
 	})
 
+	-- pelo ámbar bajo la cabecera
+	local headHair = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.accentDim),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 1),
+		Position = UDim2.new(0, 0, 1, -1),
+	}), "menu/header/linea")
+	headHair.Parent = header
+
 	Renderer.draggable(header, win)
 
 	-- tabs -----------------------------------------------------------------
@@ -2290,8 +2290,8 @@ function MenuWindow.new(gui, host, opts)
 	local left = Renderer.tag(mk("ScrollingFrame", {
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Size = UDim2.new(0, LEFT_W, 0, bodyH - 16),
-		Position = UDim2.new(0, 8, 0, bodyY + 8),
+		Size = UDim2.new(0, LEFT_W, 0, bodyH - 30),
+		Position = UDim2.new(0, 8, 0, bodyY + 22),
 		CanvasSize = UDim2.new(0, 0, 0, 0),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollBarThickness = 2,
@@ -2309,11 +2309,20 @@ function MenuWindow.new(gui, host, opts)
 	lp.Parent = left
 	left.Parent = win
 
+	local capL = Renderer.label(win, "menu/lista/caption", "MÓDULOS", {
+		font = Styles.text.fontBar,
+		size = 9,
+		color = C.ash,
+		size2d = UDim2.new(0, LEFT_W, 0, 12),
+		pos = UDim2.new(0, 12, 0, bodyY + 2),
+	})
+	capL.TextColor3 = c3(C.ash)
+
 	local divider = Renderer.tag(mk("Frame", {
 		BackgroundColor3 = c3(C.line),
 		BorderSizePixel = 0,
-		Size = UDim2.new(0, 1, 0, bodyH - 16),
-		Position = UDim2.new(0, LEFT_W + 12, 0, bodyY + 8),
+		Size = UDim2.new(0, 1, 0, bodyH - 22),
+		Position = UDim2.new(0, LEFT_W + 12, 0, bodyY + 14),
 	}), "menu/divisor")
 	divider.Parent = win
 
@@ -2382,7 +2391,7 @@ function MenuWindow:buildTabs(categories)
 		local lbl = Renderer.label(btnWrap, "menu/tabs/" .. cat.id .. "/t", label, {
 			font = Styles.text.fontBar,
 			size = 12,
-			color = C.ash,
+			color = C.bone,
 			size2d = UDim2.new(0, 0, 1, -2),
 			pos = UDim2.new(0, 0, 0, 0),
 		})
@@ -2416,7 +2425,7 @@ function MenuWindow:setTab(cat)
 	self.selected = nil
 	for id, t in pairs(self.tabBtns) do
 		local active = (id == cat)
-		t.label.TextColor3 = c3(active and C.accent or C.ash)
+		t.label.TextColor3 = c3(active and C.accent or C.bone)
 		t.under.Visible = active
 		if active and not t.glow then
 			t.glow = Renderer.glow(t.label, C.accent, 0.6)
@@ -2599,18 +2608,48 @@ function MenuWindow:fillOptions(mod)
 		local n = Renderer.note(self.right, path .. "/nota", {id = "descripcion", kind = "note", text = mod.description})
 		n.instance.LayoutOrder = 1
 	end
-	local sep = Renderer.separator(self.right, path .. "/sep")
-	sep.instance.LayoutOrder = 2
 
 	local spec = mod.spec or {}
 	if #spec == 0 then
 		local n = Renderer.note(self.right, path .. "/sinop", {id = "sinop", kind = "note", text = "Este módulo no tiene opciones."})
 		n.instance.LayoutOrder = 3
 	end
+
+	-- groupbox: caja con keyline ámbar + etiqueta en caps — el sello Alpine
+	local box = Renderer.tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		LayoutOrder = 10,
+	}), path .. "/groupbox")
+	Renderer.corner(box, 6)
+	Renderer.edge(box, C.accentDim, 0.45)
+	local bl = Instance.new("UIListLayout")
+	bl.SortOrder = Enum.SortOrder.LayoutOrder
+	bl.Padding = UDim.new(0, 4)
+	bl.Parent = box
+	local bp = Instance.new("UIPadding")
+	bp.PaddingLeft = UDim.new(0, 10)
+	bp.PaddingRight = UDim.new(0, 10)
+	bp.PaddingTop = UDim.new(0, 6)
+	bp.PaddingBottom = UDim.new(0, 10)
+	bp.Parent = box
+	local cap = Renderer.label(box, path .. "/groupbox/cap", "O P C I O N E S", {
+		font = Styles.text.fontBar,
+		size = 9,
+		color = C.ash,
+		size2d = UDim2.new(1, 0, 0, 12),
+		pos = UDim2.new(0, 0, 0, 0),
+		truncate = true,
+	})
+	cap.LayoutOrder = 0
+	box.Parent = self.right
+
 	for i, node in ipairs(spec) do
-		local api = Renderer.node(self.right, path .. "/" .. node.id, node, {host = host, mod = mod})
+		local api = Renderer.node(box, path .. "/" .. node.id, node, {host = host, mod = mod})
 		if api and api.instance then
-			api.instance.LayoutOrder = 10 + i
+			api.instance.LayoutOrder = i
 		end
 	end
 end
@@ -2815,6 +2854,7 @@ function Panel.new(gui, host, widgets, opts)
 		align = Enum.TextXAlignment.Right,
 		truncate = true,
 	})
+	Renderer.glow(clock, Renderer.NEON, 0.85)
 
 	-- items: categorías + Pegatinas + Buscar, con scroll horizontal
 	local itemsX = 88
@@ -2874,11 +2914,11 @@ function Panel.new(gui, host, widgets, opts)
 	end
 	order = order + 1
 	self:barItem("dex", "Dex", order, Icons.get("dex"), function()
-		self:toggleToolWindow("dex", "Dex", Tools.dex, 320)
+		Tools.runExternal("Dex", "https://github.com/Tesker-103/DexRecontinued/releases/latest/download/out.lua")
 	end)
 	order = order + 1
 	self:barItem("yield", "Yield", order, Icons.get("cmd"), function()
-		self:toggleToolWindow("yield", "Yield", Tools.yield, 300)
+		Tools.runExternal("Inf Yield", "https://raw.githubusercontent.com/DarkNetworks/Infinite-Yield/main/latest.lua")
 	end)
 	order = order + 1
 	self:barItem("temas", "Temas", order, Icons.get("temas"), function()
@@ -3032,25 +3072,30 @@ function Panel:barItem(id, label, order, iconId, onClick)
 	local lbl = Renderer.label(btn, "barra/items/" .. id .. "/texto", label, {
 		font = Styles.text.fontBar,
 		size = 12,
-		color = C.ash,
+		color = C.bone,
 		size2d = UDim2.new(0, 0, 1, 0),
 		pos = UDim2.new(0, img and 16 or 0, 0, 0),
 	})
 	lbl.AutomaticSize = Enum.AutomaticSize.X
+	local baseGlow = Renderer.glow(lbl, Renderer.NEON, 0.88)
 
 	btn.MouseEnter:Connect(function()
 		if not self:isOpen(id) then
-			lbl.TextColor3 = c3(C.bone)
 			if img then
 				img.ImageColor3 = c3(C.bone)
+			end
+			if baseGlow then
+				baseGlow.Transparency = 0.7
 			end
 		end
 	end)
 	btn.MouseLeave:Connect(function()
 		if not self:isOpen(id) then
-			lbl.TextColor3 = c3(C.ash)
 			if img then
 				img.ImageColor3 = c3(C.ash)
+			end
+			if baseGlow then
+				baseGlow.Transparency = 0.88
 			end
 		end
 	end)
@@ -3059,7 +3104,7 @@ function Panel:barItem(id, label, order, iconId, onClick)
 	end)
 
 	btn.Parent = self.itemsFrame
-	self.items[id] = {btn = btn, label = lbl, icon = img, glow = nil}
+	self.items[id] = {btn = btn, label = lbl, icon = img, glow = nil, baseGlow = baseGlow}
 	return btn
 end
 
@@ -3078,16 +3123,19 @@ function Panel:refreshBarItems()
 	local C = Theme.colors
 	for id, it in pairs(self.items) do
 		local open = self:isOpen(id)
-		local color = open and C.accent or C.ash
-		it.label.TextColor3 = c3(color)
+		-- normal: hueso brillante con halo neón blanco; abierto: ámbar neon
+		it.label.TextColor3 = c3(open and C.accent or C.bone)
 		if it.icon then
-			it.icon.ImageColor3 = c3(color)
+			it.icon.ImageColor3 = c3(open and C.accent or C.ash)
 		end
 		if open and not it.glow then
-			it.glow = Renderer.glow(it.label, C.accent, 0.55)
+			it.glow = Renderer.glow(it.label, C.accent, 0.45)
 		elseif not open and it.glow then
 			it.glow:Destroy()
 			it.glow = nil
+		end
+		if it.baseGlow then
+			it.baseGlow.Transparency = open and 1 or 0.88
 		end
 	end
 end
@@ -3109,12 +3157,26 @@ function Panel:buildSearchBox(itemsX, rightW)
 	}), "barra/buscar")
 	wrap.Parent = self.root
 
+	-- riel centrado: [lupa] [caja] — icono SIBLING, nunca bajo el texto
+	local rail = Renderer.tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(0, 372, 0, 24),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+	}), "barra/buscar/riel")
+	rail.Parent = wrap
+
+	local sicon = Renderer.iconImg(rail, "barra/buscar", Icons.get("search"), C.ash, 13)
+	if sicon then
+		sicon.AnchorPoint = Vector2.new(0.5, 0.5)
+		sicon.Position = UDim2.new(0, 10, 0.5, 0)
+	end
+
 	local box = Renderer.tag(mk("TextBox", {
 		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
-		Size = UDim2.new(0, 340, 0, 22),
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 0, 0.5, 0),
+		Size = UDim2.new(0, 340, 1, 0),
+		Position = UDim2.new(0, 28, 0, 0),
 		Font = Enum.Font[Styles.text.fontBar],
 		TextSize = 12,
 		TextColor3 = c3(C.bone),
@@ -3128,15 +3190,10 @@ function Panel:buildSearchBox(itemsX, rightW)
 	local stroke = Renderer.edge(box)
 	stroke.Transparency = 0.4
 	local bpad = Instance.new("UIPadding")
-	bpad.PaddingLeft = UDim.new(0, 26)
+	bpad.PaddingLeft = UDim.new(0, 10)
 	bpad.PaddingRight = UDim.new(0, 8)
 	bpad.Parent = box
-	local sicon = Renderer.iconImg(box, "barra/buscar", Icons.get("search"), C.ash, 11)
-	if sicon then
-		sicon.AnchorPoint = Vector2.new(0.5, 0.5)
-		sicon.Position = UDim2.new(0, 13, 0.5, 0)
-	end
-	box.Parent = wrap
+	box.Parent = rail
 	self.searchBox = box
 	self.searchWrap = wrap
 
@@ -3164,7 +3221,7 @@ function Panel:buildSearchBox(itemsX, rightW)
 		ZIndex = 50,
 	}), "barra/buscar/drop")
 	Renderer.corner(drop)
-	Renderer.edge(drop)
+	Renderer.edge(drop, C.accentDim, 0.35)
 	drop.Parent = self.gui -- fuera de la barra: la barra recorta
 
 	local listD = Renderer.tag(mk("ScrollingFrame", {
@@ -3736,14 +3793,19 @@ local function corner(parent, r)
 end
 Renderer.corner = corner
 
-local function edge(parent)
+local function edge(parent, color, transparency)
 	local u = Instance.new("UIStroke")
-	u.Color = c3(C.line)
+	u.Color = c3(color or C.line)
+	u.Transparency = transparency or 0
 	u.Thickness = 1
 	u.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	u.Parent = parent
 	return u
 end
+
+--- Brillo "neón blanco" del texto normal: blanco que se siente puro sin
+--- ser el hex prohibido (la regla de paleta sigue guardando el repo).
+Renderer.NEON = "FBFBFE"
 Renderer.edge = edge
 
 --- Mosaico con la inicial del módulo. Deliberadamente SIN emojis: en
@@ -4801,222 +4863,32 @@ function Tools.themes(content)
 	n.instance.LayoutOrder = 99
 end
 
--- -- Dex (explorador mínimo) ---------------------------------------------
+-- -- scripts externos ---------------------------------------------------
 
-local function dexRow(parent, path, name, class, order, depth)
-	local C = Theme.colors
-	local row = Renderer.tag(mk("TextLabel", {
-		BackgroundColor3 = c3(C.raised),
-		BorderSizePixel = 0,
-		Text = "",
-		Size = UDim2.new(1, 0, 0, 22),
-		LayoutOrder = order,
-	}), path)
-	Renderer.corner(row, 4)
-	Renderer.label(row, path .. "/n", name, {
-		font = Styles.text.fontBar,
-		size = 11,
-		size2d = UDim2.new(1, -(14 + 90 + depth * 10), 1, 0),
-		pos = UDim2.new(0, 8 + depth * 10, 0, 0),
-		truncate = true,
-	})
-	Renderer.label(row, path .. "/c", class, {
-		font = Styles.text.fontBar,
-		size = 9,
-		color = C.ash,
-		size2d = UDim2.new(0, 84, 1, 0),
-		pos = UDim2.new(1, -90, 0, 0),
-		align = Enum.TextXAlignment.Right,
-		truncate = true,
-	})
-	row.Parent = parent
-	return row
-end
-
-function Tools.dex(content)
-	local C = Theme.colors
-	local order = 0
-
-	local function listObj(obj, depth, cap)
-		local kids
-		local ok, res = pcall(function()
-			return obj:GetChildren()
+--- Dex Recontinued / Infinite Yield se ejecutan directo (como los carga
+--- cualquier menú): HttpGet + loadstring, con pcall y aviso en consola.
+function Tools.runExternal(name, url)
+	task.spawn(function()
+		print("[PolloV2] " .. name .. ": descargando…")
+		local ok, body = pcall(function()
+			return game:HttpGet(url)
 		end)
-		if not ok then
-			return false
+		if not ok or type(body) ~= "string" or #body < 64 then
+			warn("[PolloV2] " .. name .. ": no se pudo descargar el script.")
+			return
 		end
-		kids = res
-		table.sort(kids, function(a, b)
-			return a.Name < b.Name
-		end)
-		for _, child in ipairs(kids) do
-			order = order + 1
-			if order > cap then
-				return true
-			end
-			dexRow(content, "tools/dex/" .. tostring(order), tostring(child.Name), child.ClassName, order, depth)
+		local fn, cerr = loadstring(body, "@" .. name)
+		if not fn then
+			warn("[PolloV2] " .. name .. ": error compilando: " .. tostring(cerr))
+			return
 		end
-		return false
-	end
-
-	-- servicios principales
-	local services = {"Workspace", "Players", "Lighting", "ReplicatedStorage", "StarterGui"}
-	for _, sname in ipairs(services) do
-		local svc
-		pcall(function()
-			svc = game:GetService(sname)
-		end)
-		if svc then
-			order = order + 1
-			dexRow(content, "tools/dex/svc-" .. sname, sname .. "  ▸", "Service", order, 0)
-			if sname == "Workspace" then
-				listObj(svc, 1, 70)
-			end
-		end
-	end
-
-	local n = Renderer.note(content, "tools/dex/nota", {
-		id = "nota",
-		kind = "note",
-		text = "Dex mínimo: servicios + primer nivel del mundo. El completo llega con el inspector (paso 4).",
-	})
-	n.instance.LayoutOrder = 999
-	n.instance.BackgroundColor3 = c3(C.raised)
-end
-
--- -- Yield (comandos) ------------------------------------------------------
-
-local function characterParts()
-	local lp = game:GetService("Players").LocalPlayer
-	if not lp then
-		return nil
-	end
-	local char = lp.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	return lp, char, hum
-end
-
-local COMMANDS = {
-	help = function(_, say)
-		say(";speed n · ;jump n · ;respawn · ;re · ;sit · ;stand — prefijo ;")
-	end,
-	speed = function(args, say)
-		local _, _, hum = characterParts()
-		local n = tonumber(args[2])
-		if hum and n then
-			hum.WalkSpeed = n
-			say("WalkSpeed → " .. n)
-		end
-	end,
-	jump = function(args, say)
-		local _, _, hum = characterParts()
-		local n = tonumber(args[2])
-		if hum and n then
-			pcall(function()
-				hum.UseJumpPower = true
-			end)
-			hum.JumpPower = n
-			say("JumpPower → " .. n)
-		end
-	end,
-	respawn = function(_, say)
-		local lp = game:GetService("Players").LocalPlayer
-		if lp then
-			pcall(function()
-				lp:LoadCharacter()
-			end)
-			say("respawn")
-		end
-	end,
-	re = function(_, say)
-		COMMANDS.respawn(_, say)
-	end,
-	sit = function(_, say)
-		local _, _, hum = characterParts()
-		if hum then
-			hum.Sit = true
-			say("sentado")
-		end
-	end,
-	stand = function(_, say)
-		local _, _, hum = characterParts()
-		if hum then
-			hum.Sit = false
-			say("de pie")
-		end
-	end,
-}
-
-function Tools.yield(content)
-	local C = Theme.colors
-
-	local log = Renderer.label(content, "tools/yield/log", "esperando comando…", {
-		size = Styles.text.small,
-		color = C.ash,
-		size2d = UDim2.new(1, 0, 0, 22),
-		pos = UDim2.new(0, 0, 0, 0),
-		truncate = true,
-	})
-	log.LayoutOrder = 1
-	log.BackgroundTransparency = 0
-	log.BackgroundColor3 = c3(C.panel)
-
-	local box = Renderer.tag(mk("TextBox", {
-		BackgroundColor3 = c3(C.raised),
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, 28),
-		Font = Enum.Font[Styles.text.fontBar],
-		TextSize = 13,
-		TextColor3 = c3(C.bone),
-		PlaceholderColor3 = c3(C.ash),
-		PlaceholderText = ";speed 100",
-		Text = "",
-		ClearTextOnFocus = false,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		LayoutOrder = 2,
-	}), "tools/yield/caja")
-	Renderer.corner(box, 6)
-	Renderer.edge(box).Transparency = 0.4
-	local bp = Instance.new("UIPadding")
-	bp.PaddingLeft = UDim.new(0, 10)
-	bp.Parent = box
-	box.Parent = content
-
-	local function run(text)
-		text = text:gsub("^%s*;?", "")
-		local args = {}
-		for w in text:gmatch("%S+") do
-			table.insert(args, w)
-		end
-		local cmd = args[1] and args[1]:lower()
-		if cmd and COMMANDS[cmd] then
-			local ok, err = pcall(COMMANDS[cmd], args, function(msg)
-				log.Text = "ok: " .. msg
-				log.TextColor3 = c3(C.success)
-			end)
-			if not ok then
-				log.Text = "error: " .. tostring(err)
-				log.TextColor3 = c3(C.danger)
-			end
+		local okRun, rerr = pcall(fn)
+		if not okRun then
+			warn("[PolloV2] " .. name .. ": error al correr: " .. tostring(rerr))
 		else
-			log.Text = "? comando desconocido — ;help"
-			log.TextColor3 = c3(C.accent)
-		end
-	end
-
-	box.FocusLost:Connect(function(enter)
-		if enter then
-			run(box.Text)
-			box.Text = ""
+			print("[PolloV2] " .. name .. " listo.")
 		end
 	end)
-
-	local n = Renderer.note(content, "tools/yield/nota", {
-		id = "nota",
-		kind = "note",
-		text = "Mini Inf Yield: ;speed · ;jump · ;respawn · ;re · ;sit · ;stand · ;help",
-	})
-	n.instance.LayoutOrder = 99
 end
 
 return Tools

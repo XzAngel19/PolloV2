@@ -151,6 +151,7 @@ function Panel.new(gui, host, widgets, opts)
 		align = Enum.TextXAlignment.Right,
 		truncate = true,
 	})
+	Renderer.glow(clock, Renderer.NEON, 0.85)
 
 	-- items: categorías + Pegatinas + Buscar, con scroll horizontal
 	local itemsX = 88
@@ -210,11 +211,11 @@ function Panel.new(gui, host, widgets, opts)
 	end
 	order = order + 1
 	self:barItem("dex", "Dex", order, Icons.get("dex"), function()
-		self:toggleToolWindow("dex", "Dex", Tools.dex, 320)
+		Tools.runExternal("Dex", "https://github.com/Tesker-103/DexRecontinued/releases/latest/download/out.lua")
 	end)
 	order = order + 1
 	self:barItem("yield", "Yield", order, Icons.get("cmd"), function()
-		self:toggleToolWindow("yield", "Yield", Tools.yield, 300)
+		Tools.runExternal("Inf Yield", "https://raw.githubusercontent.com/DarkNetworks/Infinite-Yield/main/latest.lua")
 	end)
 	order = order + 1
 	self:barItem("temas", "Temas", order, Icons.get("temas"), function()
@@ -368,25 +369,30 @@ function Panel:barItem(id, label, order, iconId, onClick)
 	local lbl = Renderer.label(btn, "barra/items/" .. id .. "/texto", label, {
 		font = Styles.text.fontBar,
 		size = 12,
-		color = C.ash,
+		color = C.bone,
 		size2d = UDim2.new(0, 0, 1, 0),
 		pos = UDim2.new(0, img and 16 or 0, 0, 0),
 	})
 	lbl.AutomaticSize = Enum.AutomaticSize.X
+	local baseGlow = Renderer.glow(lbl, Renderer.NEON, 0.88)
 
 	btn.MouseEnter:Connect(function()
 		if not self:isOpen(id) then
-			lbl.TextColor3 = c3(C.bone)
 			if img then
 				img.ImageColor3 = c3(C.bone)
+			end
+			if baseGlow then
+				baseGlow.Transparency = 0.7
 			end
 		end
 	end)
 	btn.MouseLeave:Connect(function()
 		if not self:isOpen(id) then
-			lbl.TextColor3 = c3(C.ash)
 			if img then
 				img.ImageColor3 = c3(C.ash)
+			end
+			if baseGlow then
+				baseGlow.Transparency = 0.88
 			end
 		end
 	end)
@@ -395,7 +401,7 @@ function Panel:barItem(id, label, order, iconId, onClick)
 	end)
 
 	btn.Parent = self.itemsFrame
-	self.items[id] = {btn = btn, label = lbl, icon = img, glow = nil}
+	self.items[id] = {btn = btn, label = lbl, icon = img, glow = nil, baseGlow = baseGlow}
 	return btn
 end
 
@@ -414,16 +420,19 @@ function Panel:refreshBarItems()
 	local C = Theme.colors
 	for id, it in pairs(self.items) do
 		local open = self:isOpen(id)
-		local color = open and C.accent or C.ash
-		it.label.TextColor3 = c3(color)
+		-- normal: hueso brillante con halo neón blanco; abierto: ámbar neon
+		it.label.TextColor3 = c3(open and C.accent or C.bone)
 		if it.icon then
-			it.icon.ImageColor3 = c3(color)
+			it.icon.ImageColor3 = c3(open and C.accent or C.ash)
 		end
 		if open and not it.glow then
-			it.glow = Renderer.glow(it.label, C.accent, 0.55)
+			it.glow = Renderer.glow(it.label, C.accent, 0.45)
 		elseif not open and it.glow then
 			it.glow:Destroy()
 			it.glow = nil
+		end
+		if it.baseGlow then
+			it.baseGlow.Transparency = open and 1 or 0.88
 		end
 	end
 end
@@ -445,12 +454,26 @@ function Panel:buildSearchBox(itemsX, rightW)
 	}), "barra/buscar")
 	wrap.Parent = self.root
 
+	-- riel centrado: [lupa] [caja] — icono SIBLING, nunca bajo el texto
+	local rail = Renderer.tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(0, 372, 0, 24),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+	}), "barra/buscar/riel")
+	rail.Parent = wrap
+
+	local sicon = Renderer.iconImg(rail, "barra/buscar", Icons.get("search"), C.ash, 13)
+	if sicon then
+		sicon.AnchorPoint = Vector2.new(0.5, 0.5)
+		sicon.Position = UDim2.new(0, 10, 0.5, 0)
+	end
+
 	local box = Renderer.tag(mk("TextBox", {
 		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
-		Size = UDim2.new(0, 340, 0, 22),
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 0, 0.5, 0),
+		Size = UDim2.new(0, 340, 1, 0),
+		Position = UDim2.new(0, 28, 0, 0),
 		Font = Enum.Font[Styles.text.fontBar],
 		TextSize = 12,
 		TextColor3 = c3(C.bone),
@@ -464,15 +487,10 @@ function Panel:buildSearchBox(itemsX, rightW)
 	local stroke = Renderer.edge(box)
 	stroke.Transparency = 0.4
 	local bpad = Instance.new("UIPadding")
-	bpad.PaddingLeft = UDim.new(0, 26)
+	bpad.PaddingLeft = UDim.new(0, 10)
 	bpad.PaddingRight = UDim.new(0, 8)
 	bpad.Parent = box
-	local sicon = Renderer.iconImg(box, "barra/buscar", Icons.get("search"), C.ash, 11)
-	if sicon then
-		sicon.AnchorPoint = Vector2.new(0.5, 0.5)
-		sicon.Position = UDim2.new(0, 13, 0.5, 0)
-	end
-	box.Parent = wrap
+	box.Parent = rail
 	self.searchBox = box
 	self.searchWrap = wrap
 
@@ -500,7 +518,7 @@ function Panel:buildSearchBox(itemsX, rightW)
 		ZIndex = 50,
 	}), "barra/buscar/drop")
 	Renderer.corner(drop)
-	Renderer.edge(drop)
+	Renderer.edge(drop, C.accentDim, 0.35)
 	drop.Parent = self.gui -- fuera de la barra: la barra recorta
 
 	local listD = Renderer.tag(mk("ScrollingFrame", {

@@ -57,7 +57,7 @@ function MenuWindow.new(gui, host, opts)
 		ClipsDescendants = true,
 	}), "menu")
 	Renderer.corner(win, M.radius)
-	Renderer.edge(win)
+	Renderer.edge(win, C.accentDim, 0.2) -- keyline ámbar: outline serio
 	win.Parent = gui
 	self.instance = win
 
@@ -99,6 +99,15 @@ function MenuWindow.new(gui, host, opts)
 		align = Enum.TextXAlignment.Right,
 	})
 
+	-- pelo ámbar bajo la cabecera
+	local headHair = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.accentDim),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 1),
+		Position = UDim2.new(0, 0, 1, -1),
+	}), "menu/header/linea")
+	headHair.Parent = header
+
 	Renderer.draggable(header, win)
 
 	-- tabs -----------------------------------------------------------------
@@ -130,8 +139,8 @@ function MenuWindow.new(gui, host, opts)
 	local left = Renderer.tag(mk("ScrollingFrame", {
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Size = UDim2.new(0, LEFT_W, 0, bodyH - 16),
-		Position = UDim2.new(0, 8, 0, bodyY + 8),
+		Size = UDim2.new(0, LEFT_W, 0, bodyH - 30),
+		Position = UDim2.new(0, 8, 0, bodyY + 22),
 		CanvasSize = UDim2.new(0, 0, 0, 0),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollBarThickness = 2,
@@ -149,11 +158,20 @@ function MenuWindow.new(gui, host, opts)
 	lp.Parent = left
 	left.Parent = win
 
+	local capL = Renderer.label(win, "menu/lista/caption", "MÓDULOS", {
+		font = Styles.text.fontBar,
+		size = 9,
+		color = C.ash,
+		size2d = UDim2.new(0, LEFT_W, 0, 12),
+		pos = UDim2.new(0, 12, 0, bodyY + 2),
+	})
+	capL.TextColor3 = c3(C.ash)
+
 	local divider = Renderer.tag(mk("Frame", {
 		BackgroundColor3 = c3(C.line),
 		BorderSizePixel = 0,
-		Size = UDim2.new(0, 1, 0, bodyH - 16),
-		Position = UDim2.new(0, LEFT_W + 12, 0, bodyY + 8),
+		Size = UDim2.new(0, 1, 0, bodyH - 22),
+		Position = UDim2.new(0, LEFT_W + 12, 0, bodyY + 14),
 	}), "menu/divisor")
 	divider.Parent = win
 
@@ -222,7 +240,7 @@ function MenuWindow:buildTabs(categories)
 		local lbl = Renderer.label(btnWrap, "menu/tabs/" .. cat.id .. "/t", label, {
 			font = Styles.text.fontBar,
 			size = 12,
-			color = C.ash,
+			color = C.bone,
 			size2d = UDim2.new(0, 0, 1, -2),
 			pos = UDim2.new(0, 0, 0, 0),
 		})
@@ -256,7 +274,7 @@ function MenuWindow:setTab(cat)
 	self.selected = nil
 	for id, t in pairs(self.tabBtns) do
 		local active = (id == cat)
-		t.label.TextColor3 = c3(active and C.accent or C.ash)
+		t.label.TextColor3 = c3(active and C.accent or C.bone)
 		t.under.Visible = active
 		if active and not t.glow then
 			t.glow = Renderer.glow(t.label, C.accent, 0.6)
@@ -439,18 +457,48 @@ function MenuWindow:fillOptions(mod)
 		local n = Renderer.note(self.right, path .. "/nota", {id = "descripcion", kind = "note", text = mod.description})
 		n.instance.LayoutOrder = 1
 	end
-	local sep = Renderer.separator(self.right, path .. "/sep")
-	sep.instance.LayoutOrder = 2
 
 	local spec = mod.spec or {}
 	if #spec == 0 then
 		local n = Renderer.note(self.right, path .. "/sinop", {id = "sinop", kind = "note", text = "Este módulo no tiene opciones."})
 		n.instance.LayoutOrder = 3
 	end
+
+	-- groupbox: caja con keyline ámbar + etiqueta en caps — el sello Alpine
+	local box = Renderer.tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		LayoutOrder = 10,
+	}), path .. "/groupbox")
+	Renderer.corner(box, 6)
+	Renderer.edge(box, C.accentDim, 0.45)
+	local bl = Instance.new("UIListLayout")
+	bl.SortOrder = Enum.SortOrder.LayoutOrder
+	bl.Padding = UDim.new(0, 4)
+	bl.Parent = box
+	local bp = Instance.new("UIPadding")
+	bp.PaddingLeft = UDim.new(0, 10)
+	bp.PaddingRight = UDim.new(0, 10)
+	bp.PaddingTop = UDim.new(0, 6)
+	bp.PaddingBottom = UDim.new(0, 10)
+	bp.Parent = box
+	local cap = Renderer.label(box, path .. "/groupbox/cap", "O P C I O N E S", {
+		font = Styles.text.fontBar,
+		size = 9,
+		color = C.ash,
+		size2d = UDim2.new(1, 0, 0, 12),
+		pos = UDim2.new(0, 0, 0, 0),
+		truncate = true,
+	})
+	cap.LayoutOrder = 0
+	box.Parent = self.right
+
 	for i, node in ipairs(spec) do
-		local api = Renderer.node(self.right, path .. "/" .. node.id, node, {host = host, mod = mod})
+		local api = Renderer.node(box, path .. "/" .. node.id, node, {host = host, mod = mod})
 		if api and api.instance then
-			api.instance.LayoutOrder = 10 + i
+			api.instance.LayoutOrder = i
 		end
 	end
 end
