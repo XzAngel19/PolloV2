@@ -49,9 +49,29 @@ local angelico = {
 	success = "059669",
 }
 
+--[[
+	Neón — pedido del usuario: blanco, MUY blanco, con brillo.
+	Fondo casi negro azulado; texto y acento en blanco casi puro (FAFAFC:
+	la excepción aprobada a la regla de paleta; jamás hex FFFFFF literal).
+	El glow de UI usa C.accent → en este tema TODO lo activo brilla blanco.
+]]
+local neon = {
+	void = "07070C",
+	panel = "101018",
+	raised = "1A1A26",
+	line = "2C2C40",
+	bone = "FAFAFC",
+	ash = "9898B0",
+	accent = "FAFAFC",     -- el neón blanco
+	accentDim = "7C7C96",
+	danger = "E11D48",
+	success = "10B981",
+}
+
 Theme.palettes = {
 	{key = "angelico", label = "Angélico", tokens = angelico},
 	{key = "nocturno", label = "Nocturno", tokens = nocturno},
+	{key = "neon", label = "Neón", tokens = neon},
 }
 
 local active = Theme.palettes[1]

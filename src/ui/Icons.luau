@@ -30,8 +30,10 @@ local MAP = {
 	dots = "settingdots.png",
 	expand = "downexpand.png",
 	bind = "bind.png",
-	aim = "aim.png",
-	radar = "radar.png",
+	dex = "dex.png",
+	cmd = "cmd.png",
+	temas = "palette.png",
+	clock = "clock.png",
 }
 
 Icons.ok = false

@@ -12,7 +12,6 @@ local m = B.module("speed", "movement", "Speed") {
 	B.text("nickname", "Apodo en HUD", "", "ej. flash"),
 }
 
-m.bind = "X"
 m.description = "Mueve al personaje en el paso 8. Hoy solo declara su spec."
 
 function m.onEnable()

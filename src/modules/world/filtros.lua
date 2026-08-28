@@ -44,7 +44,6 @@ local m = B.module("filtros", "world", "Filtros") {
 }
 
 m.description = "Color del juego, client-side. Al apagar se restaura todo."
-m.bind = "B"
 
 function m.onEnable()
 	-- valores declarados → estado local → mundo

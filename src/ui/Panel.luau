@@ -18,6 +18,8 @@ local CategoryWindow = plv_import("src/ui/CategoryWindow.luau")
 local Styles = plv_import("src/ui/Styles.luau")
 local Theme = plv_import("src/core/Theme.luau")
 local Icons = plv_import("src/ui/Icons.luau")
+local MenuWindow = plv_import("src/ui/MenuWindow.luau")
+local Tools = plv_import("src/ui/Tools.luau")
 
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -179,14 +181,26 @@ function Panel.new(gui, host, widgets, opts)
 	end
 	self.byCat = byCat
 
-	local order = 0
+	local cats = {}
 	for _, cat in ipairs(CATEGORY_ORDER) do
 		if byCat[cat] then
-			order = order + 1
-			self:barItem(cat, CATEGORY_LABELS[cat] or cat, order, Icons.get(cat), function(btn)
-				self:toggleCategoryWindow(cat, btn)
-			end)
+			table.insert(cats, {id = cat, label = CATEGORY_LABELS[cat] or cat})
 		end
+	end
+
+	-- el menú COMPUESTO: una ventana con tabs; las categorías saltan a su tab
+	self.menu = MenuWindow.new(gui, host, {tab = cats[1] and cats[1].id or "misc", categories = cats})
+	self.menu.onTabChange = function()
+		self:refreshBarItems()
+	end
+
+	local order = 0
+	for _, catTab in ipairs(cats) do
+		order = order + 1
+		local cat = catTab.id
+		self:barItem(cat, catTab.label, order, Icons.get(cat), function()
+			self:toggleMenuTab(cat)
+		end)
 	end
 	if self.widgets then
 		order = order + 1
@@ -194,6 +208,18 @@ function Panel.new(gui, host, widgets, opts)
 			self:toggleWidgetsWindow()
 		end)
 	end
+	order = order + 1
+	self:barItem("dex", "Dex", order, Icons.get("dex"), function()
+		self:toggleToolWindow("dex", "Dex", Tools.dex, 320)
+	end)
+	order = order + 1
+	self:barItem("yield", "Yield", order, Icons.get("cmd"), function()
+		self:toggleToolWindow("yield", "Yield", Tools.yield, 300)
+	end)
+	order = order + 1
+	self:barItem("temas", "Temas", order, Icons.get("temas"), function()
+		self:toggleToolWindow("temas", "Temas", Tools.themes, 220)
+	end)
 	order = order + 1
 	self:barItem("buscar", "Buscar", order, Icons.get("search"), function()
 		self:setSearch(not self.searchActive)
@@ -214,6 +240,13 @@ function Panel.new(gui, host, widgets, opts)
 				clock.Text = string.format("%d:%02d %s · %d %s", h, t.min, ap, t.day, MESES[t.month] or "")
 			end
 			task.wait(1)
+		end
+	end)
+
+	self.detachSub = host.onEnabledChange(function(mod)
+		self:notifyEnabled(mod)
+		if self.menu and self.menu.refreshRow then
+			self.menu:refreshRow(mod)
 		end
 	end)
 
@@ -288,9 +321,21 @@ function Panel.new(gui, host, widgets, opts)
 		end)
 	end
 
-	self.detach = host.onEnabledChange(function(mod)
-		self:notifyEnabled(mod)
-	end)
+	-- reemplaza la suscripción de arriba: detener TODO lo que engancha al host
+	local detachA = self.detachSub
+	local detachB = self.menu.detachEnabled
+	local detachBinds = self.menu.detachBinds
+	self.detach = function()
+		if detachA then
+			pcall(detachA)
+		end
+		if detachB then
+			pcall(detachB)
+		end
+		if detachBinds then
+			pcall(detachBinds)
+		end
+	end
 
 	self:refreshBarItems()
 	return self
@@ -358,6 +403,9 @@ function Panel:isOpen(id)
 	if id == "buscar" then
 		return self.searchActive
 	end
+	if self.menu and CATEGORY_LABELS[id] then
+		return self.menu:isOpen() and self.menu.tab == id
+	end
 	return self.windows[id] ~= nil
 end
 
@@ -400,8 +448,9 @@ function Panel:buildSearchBox(itemsX, rightW)
 	local box = Renderer.tag(mk("TextBox", {
 		BackgroundColor3 = c3(C.raised),
 		BorderSizePixel = 0,
-		Size = UDim2.new(1, -8, 1, -10),
-		Position = UDim2.new(0, 4, 0, 5),
+		Size = UDim2.new(0, 340, 0, 22),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
 		Font = Enum.Font[Styles.text.fontBar],
 		TextSize = 12,
 		TextColor3 = c3(C.bone),
@@ -617,6 +666,7 @@ function Panel:_spawnWindow(id, label, populate, spawn)
 	local win = CategoryWindow.new(self.gui, {
 		id = id,
 		label = label,
+		width = spawn and spawn.width,
 		icon = Icons.get(spawn and spawn.icon or id),
 		populate = populate,
 		onClose = function(w)
@@ -639,21 +689,27 @@ function Panel:_spawnWindow(id, label, populate, spawn)
 	return win, true
 end
 
---- Debajo del item clickeado; el item es el interruptor (no hay ×).
-function Panel:toggleCategoryWindow(cat, btn)
-	if self.windows[cat] then
-		self.windows[cat]:close()
+--- La barra: 1 tap abre la categoría del menú; 2° tap cierra la ventana.
+function Panel:toggleMenuTab(cat)
+	if self.menu:isOpen() and self.menu.tab == cat then
+		self.menu:close()
+	else
+		self.menu:openAt(cat)
+	end
+	self:refreshBarItems()
+end
+
+--- Ventanitas de herramientas (Dex / Yield / Temas…): caen bajo su item.
+function Panel:toggleToolWindow(id, label, fill, width)
+	if self.windows[id] then
+		self.windows[id]:close()
 		return
 	end
-	local mods = self.byCat[cat] or {}
-	local itemsAbs = btn and btn.AbsolutePosition or Vector2.new(200, 0)
-	local label = CATEGORY_LABELS[cat] or cat
-	self:_spawnWindow(cat, label, function(content, scope)
-		self:purgeWatchers(scope)
-		for i, mod in ipairs(mods) do
-			self:renderModule(content, mod, i, scope)
-		end
-	end, {at = Vector2.new(itemsAbs.X - 24, Styles.metrics.barHeight + 6), icon = cat})
+	local guiSize = self.gui.AbsoluteSize
+	local w = width or Styles.metrics.windowWidth
+	self:_spawnWindow(id, label, function(content)
+		fill(content)
+	end, {at = Vector2.new(guiSize.X / 2 - w / 2, Styles.metrics.barHeight + 6), width = w})
 end
 
 function Panel:toggleWidgetsWindow()
@@ -668,170 +724,6 @@ function Panel:toggleWidgetsWindow()
 			self:renderWidget(content, def, i, scope)
 		end
 	end, {at = Vector2.new(guiSize.X - Styles.metrics.windowWidth - 12, Styles.metrics.barHeight + 6)})
-end
-
--- -- fila de módulo: el recuadrito es para la KEYBIND ----------------------------
-
---- module → row con letra de bind, título, toggle, + drawer en línea.
-function Panel:renderModule(parent, mod, order, scope)
-	local C = Theme.colors
-	local host = self.host
-	local cat = mod.category or "misc"
-	local H = Styles.metrics.rowHeight
-	local path = "panel/" .. cat .. "/" .. mod.id
-
-	local row = Renderer.tag(mk("Frame", {
-		BackgroundColor3 = c3(C.raised),
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, H),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		LayoutOrder = order,
-	}), path)
-	Renderer.corner(row, 6)
-	local stroke = Renderer.edge(row)
-	stroke.Enabled = false
-
-	local head = Renderer.tag(mk("TextButton", {
-		BackgroundTransparency = 1,
-		Text = "",
-		Size = UDim2.new(1, 0, 0, H),
-		AutoButtonColor = false,
-	}), path .. "/head")
-	head.Parent = row
-
-	-- tecla del keybind (o nada si el módulo no tiene): nunca la inicial
-	local bind = mod.bind and tostring(mod.bind):upper() or nil
-	local titleX = 12
-	local keyTile, keyLetter = nil, nil
-	if bind then
-		keyTile = Renderer.tag(mk("Frame", {
-			BackgroundColor3 = c3(C.panel),
-			BorderSizePixel = 0,
-			Size = UDim2.fromOffset(18, 18),
-			Position = UDim2.new(0, 8, 0.5, -9),
-			ZIndex = 2,
-		}), path .. "/tecla")
-		Renderer.corner(keyTile, 5)
-		local ks = Renderer.edge(keyTile)
-		ks.Transparency = 0.45
-		keyLetter = Renderer.label(keyTile, path .. "/tecla/l", bind:sub(1, 2), {
-			font = Styles.text.fontBar,
-			size = 10,
-			color = C.ash,
-			size2d = UDim2.new(1, 0, 1, 0),
-			align = Enum.TextXAlignment.Center,
-		})
-		keyTile.Parent = head
-		titleX = 34
-	end
-
-	Renderer.label(head, path .. "/title", mod.title or mod.id, {
-		size = Styles.text.dim,
-		size2d = UDim2.new(1, -(titleX + 104), 1, 0),
-		pos = UDim2.new(0, titleX, 0, 0),
-		truncate = true,
-	})
-
-	local hasOptions = mod.spec and #mod.spec > 0
-	local plus = Renderer.tag(mk("TextButton", {
-		BackgroundTransparency = 1,
-		Text = "+",
-		Font = Enum.Font[Styles.text.fontBold],
-		TextSize = 15,
-		TextColor3 = c3(C.ash),
-		Size = UDim2.new(0, 20, 1, 0),
-		Position = UDim2.new(1, -20, 0, 0),
-		Visible = hasOptions or mod.description ~= nil,
-	}), path .. "/expand")
-	plus.Parent = head
-
-	local toggleApi = Renderer.toggle(head, path .. "/toggle", {id = "toggle", kind = "toggle", label = ""}, function()
-		return host.isEnabled(mod)
-	end, function(v)
-		host.setEnabled(mod, v)
-	end)
-	toggleApi.instance.Size = UDim2.new(0, 40, 1, 0)
-	toggleApi.instance.Position = UDim2.new(1, -60, 0, 0)
-
-	local drawer = Renderer.tag(mk("Frame", {
-		BackgroundTransparency = 1,
-		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		Position = UDim2.new(0, 0, 0, H),
-		Visible = false,
-	}), path .. "/drawer")
-	local dl = Instance.new("UIListLayout")
-	dl.SortOrder = Enum.SortOrder.LayoutOrder
-	dl.Padding = UDim.new(0, 4)
-	dl.Parent = drawer
-	local dp = Instance.new("UIPadding")
-	dp.PaddingLeft = UDim.new(0, 8)
-	dp.PaddingRight = UDim.new(0, 8)
-	dp.PaddingBottom = UDim.new(0, 8)
-	dp.Parent = drawer
-	drawer.Parent = row
-
-	local built = false
-	local function buildDrawer()
-		if built then
-			return
-		end
-		built = true
-		if mod.description then
-			local n = Renderer.note(drawer, path .. "/nota", {id = "nota", kind = "note", text = mod.description})
-			n.instance.LayoutOrder = 0
-		end
-		local sep = Renderer.separator(drawer, path .. "/sep")
-		sep.instance.LayoutOrder = 1
-		for i, node in ipairs(mod.spec or {}) do
-			local api = Renderer.node(drawer, path .. "/" .. node.id, node, {host = host, mod = mod})
-			if api and api.instance then
-				api.instance.LayoutOrder = 10 + i
-			end
-		end
-	end
-
-	local expanded = false
-	local function setExpanded(v)
-		if not (hasOptions or mod.description) then
-			return
-		end
-		expanded = v
-		if v then
-			buildDrawer()
-		end
-		drawer.Visible = v
-		TweenService:Create(plus, TweenInfo.new(0.12), {Rotation = v and 45 or 0, TextColor3 = c3(v and C.accent or C.ash)}):Play()
-	end
-
-	head.Activated:Connect(function()
-		host.toggle(mod)
-	end)
-	plus.Activated:Connect(function()
-		setExpanded(not expanded)
-	end)
-
-	local function applyEnabled(on)
-		stroke.Enabled = on
-		if keyLetter then
-			keyLetter.TextColor3 = c3(on and C.accent or C.ash)
-		end
-	end
-	self:watchEnabled(mod.id, scope, function(on)
-		applyEnabled(on)
-		toggleApi.refresh()
-	end)
-	applyEnabled(host.isEnabled(mod))
-
-	head.MouseEnter:Connect(function()
-		TweenService:Create(row, TweenInfo.new(0.08), {BackgroundColor3 = c3(C.line)}):Play()
-	end)
-	head.MouseLeave:Connect(function()
-		TweenService:Create(row, TweenInfo.new(0.1), {BackgroundColor3 = c3(C.raised)}):Play()
-	end)
-
-	row.Parent = parent
-	return row
 end
 
 -- -- filas de pegatinas: ⋮ abre su configuración en línea ---------------------
@@ -1023,6 +915,10 @@ function Panel:_animate(v)
 		if self.searchActive then
 			self:setSearch(false)
 		end
+		self._menuOpenAtHide = self.menu and self.menu:isOpen() or false
+		if self.menu then
+			self.menu.instance.Visible = false
+		end
 		for _, w in pairs(self.windows) do
 			w.instance.Visible = false
 		end
@@ -1048,6 +944,9 @@ function Panel:setVisible(v)
 	end
 	self:_animate(v)
 	if v then
+		if self.menu and self._menuOpenAtHide then
+			self.menu.instance.Visible = true
+		end
 		for _, w in pairs(self.windows) do
 			w.instance.Visible = true
 		end

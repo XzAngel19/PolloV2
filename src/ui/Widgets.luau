@@ -173,6 +173,161 @@ local function sticker(gui, path, def)
 	return api
 end
 
+------------------------------------------------ reloj análogo
+
+--- Círculo + agujas (hora corta ámbar, minutos larga, segundos si se
+--- pide desde ⋮). Rota con Rotation directo; 1 Hz mientras esté visible.
+local function buildClock(gui, path, def)
+	local C = Theme.colors
+	local SIZE = 132
+
+	local frame = Renderer.tag(mk("Frame", {
+		Name = "Sticker_reloj",
+		BackgroundColor3 = c3(C.panel),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(def.width or 148, def.height or 172),
+		Position = UDim2.new(0, def.x or 70, 0, def.y or 16),
+		Visible = false,
+	}), path)
+	Renderer.corner(frame, 10)
+	Renderer.edge(frame)
+	frame.Parent = gui
+
+	-- carátula
+	local face = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.raised),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(SIZE, SIZE),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 8),
+	}), path .. "/caratula")
+	local fr = Instance.new("UICorner")
+	fr.CornerRadius = UDim.new(1, 0) -- círculo perfecto
+	fr.Parent = face
+	Renderer.edge(face).Transparency = 0.3
+	face.Parent = frame
+
+	-- TRUCO: Rotation gira sobre el CENTRO del objeto. Brazo transparente
+	-- de doble largo (mitad visible arriba), centrado → rota sobre el eje.
+	local function arm(name, halfLen, w)
+		local a = Renderer.tag(mk("Frame", {
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Size = UDim2.fromOffset(w, halfLen * 2),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+		}), path .. "/" .. name)
+		a.Parent = face
+		return a
+	end
+	local function tip(a, name, len, w, color)
+		local t = Renderer.tag(mk("Frame", {
+			BackgroundColor3 = c3(color),
+			BorderSizePixel = 0,
+			Size = UDim2.new(1, 0, 0, len),
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 0),
+		}), path .. "/" .. name)
+		Renderer.corner(t, math.max(math.floor(w / 2), 1))
+		t.Parent = a
+		return t
+	end
+
+	-- 12 marcadores de hora (cardinales ámbar y gordos)
+	for i = 0, 11 do
+		local cardinal = (i % 3 == 0)
+		local a = arm("tick/" .. i, SIZE / 2 - 4, cardinal and 4 or 3)
+		a.Rotation = i * 30
+		tip(a, "tick/t/" .. i, cardinal and 10 or 6, cardinal and 3 or 2, cardinal and C.accent or C.line)
+	end
+
+	-- agujas: hora corta, minutos larga, segundero fino ámbar (opcional)
+	local hourArm = arm("agujas/hora", SIZE * 0.27, 6)
+	tip(hourArm, "agujas/hora/t", SIZE * 0.27, 4, C.bone)
+	local minArm = arm("agujas/min", SIZE * 0.4, 4)
+	tip(minArm, "agujas/min/t", SIZE * 0.4, 3, C.bone)
+	local secArm = arm("agujas/seg", SIZE * 0.44, 2)
+	tip(secArm, "agujas/seg/t", SIZE * 0.44, 1, C.accent)
+
+	-- tuerca central
+	local hub = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.accent),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(9, 9),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+	}), path .. "/tuerca")
+	Renderer.corner(hub, 5)
+	hub.Parent = face
+
+	-- línea digital chica abajo: fecha
+	local sub = Renderer.label(frame, path .. "/fecha", "", {
+		font = Styles.text.fontBar,
+		size = 10,
+		color = C.ash,
+		size2d = UDim2.new(1, -16, 0, 12),
+		pos = UDim2.new(0, 8, 0, 148),
+		align = Enum.TextXAlignment.Center,
+	})
+
+	Renderer.draggable(frame, frame)
+
+	local st = {dead = false, thread = nil}
+
+	local function refreshNow()
+		local t = os.date("*t")
+		local mFrac = t.min + (t.sec / 60)
+		local hFrac = (t.hour % 12) + (mFrac / 60)
+		hourArm.Rotation = hFrac * 30
+		minArm.Rotation = mFrac * 6
+		local showSegs = def.state and def.state.segs
+		secArm.Visible = showSegs == true
+		if showSegs then
+			secArm.Rotation = t.sec * 6
+		end
+		local raw = os.date("%a %d %b")
+		local d, day, mon = raw:match("(%a+) (%d+) (%a+)")
+		sub.Text = ("%s · %d %s"):format(DIAS[d] or d, tonumber(day) or 0, MESES[mon] or mon)
+	end
+
+	local function apiSetVisible(v)
+		if frame.Visible == v then
+			return
+		end
+		frame.Visible = v
+		if v then
+			refreshNow()
+			if not st.thread then
+				st.thread = task.spawn(function()
+					while frame.Visible and not st.dead do
+						task.wait(def.interval or 1)
+						if frame.Visible and not st.dead then
+							refreshNow()
+						end
+					end
+					st.thread = nil
+				end)
+			end
+		end
+	end
+
+	return {
+		instance = frame,
+		setVisible = apiSetVisible,
+		isVisible = function()
+			return frame.Visible
+		end,
+		toggle = function()
+			apiSetVisible(not frame.Visible)
+		end,
+		refresh = refreshNow,
+		destroy = function()
+			st.dead = true
+			frame:Destroy()
+		end,
+	}
+end
+
 ------------------------------------------------ registro
 
 --- read() devuelve el texto del valor. interval: segundos entre refrescos.
@@ -181,17 +336,14 @@ local REGISTRY = {
 	{
 		id = "reloj",
 		title = "Reloj",
-		description = "Hora y fecha juntas, a lo Vape.",
+		description = "Análogo, con manijas — y fecha abajo.",
 		interval = 1,
 		x = 70, y = 16,
-		height = 58,
-		valueSize = 20,
-		valueFont = Styles.text.fontBar,
-		valueGlow = true,
 		width = 148,
+		height = 172,
+		build = buildClock,
 		spec = {
-			{id = "h24", kind = "toggle", label = "Formato 24 horas", default = false},
-			{id = "segs", kind = "toggle", label = "Segundos", default = false},
+			{id = "segs", kind = "toggle", label = "Segundero", default = false},
 		},
 		read = function(def)
 			local t = os.date("*t")

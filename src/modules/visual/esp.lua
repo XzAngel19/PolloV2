@@ -13,7 +13,6 @@ local m = B.module("esp", "visual", "ESP") {
 	B.range("distance", "Distancia", 0, 500, 25, 250, 5),
 }
 
-m.bind = "V"
 m.description = "Dibuja en el paso 8. Hoy solo declara su spec."
 
 function m.onEnable()

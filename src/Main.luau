@@ -87,7 +87,6 @@ function Main.start()
 	local state = {}
 	local enabled = {}
 	local byId = {}
-	local bindMap = {}
 	for _, mod in ipairs(modules) do
 		state[mod.id] = Spec.collectDefaults(mod)
 		enabled[mod.id] = false
@@ -172,6 +171,36 @@ function Main.start()
 	function host.toggle(mod)
 		host.setEnabled(mod, not enabled[mod.id])
 	end
+		-- keybinds: el usuario los pone (recuadrito en la fila del módulo).
+	host.recording = nil
+	local bindListeners = {}
+	function host.startBind(mod)
+		host.recording = mod
+		for _, fn in ipairs(bindListeners) do
+			pcall(fn)
+		end
+	end
+	function host.stopBind()
+		host.recording = nil
+		for _, fn in ipairs(bindListeners) do
+			pcall(fn)
+		end
+	end
+	function host.setBind(mod, keyName)
+		mod.bind = keyName -- nil = limpiar
+	end
+	function host.onBindsChange(fn)
+		table.insert(bindListeners, fn)
+		return function()
+			for i, f in ipairs(bindListeners) do
+				if f == fn then
+					table.remove(bindListeners, i)
+					break
+				end
+			end
+		end
+	end
+
 	function host.getValue(mod, nodeId)
 		return state[mod.id][nodeId]
 	end
@@ -236,16 +265,25 @@ function Main.start()
 	local stopTheme = plv_import("src/core/Theme.luau").onChange(buildUI)
 	buildUI()
 
-	for _, m in ipairs(modules) do
-		if m.bind then
-			bindMap[tostring(m.bind):upper()] = m
-		end
-	end
-
 	local stopInput = Input.start({
-		binds = bindMap,
-		onBind = function(mod)
-			host.toggle(mod)
+		onKey = function(keyName)
+			if host.recording then
+				-- grabando un bind: Esc limpia, otra tecla asigna
+				if keyName == "Escape" then
+					host.setBind(host.recording, nil)
+				else
+					host.setBind(host.recording, keyName)
+				end
+				host.stopBind()
+				return
+			end
+			-- solo los binds que el USUARIO configuró
+			for _, m in ipairs(modules) do
+				if m.bind and tostring(m.bind):upper() == keyName then
+					host.toggle(m)
+					return
+				end
+			end
 		end,
 		toggleMenu = function()
 			if ui.panel then
