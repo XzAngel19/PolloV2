@@ -83,30 +83,187 @@ end
 
 -- -- scripts externos ---------------------------------------------------
 
---- Dex Recontinued / Infinite Yield se ejecutan directo (como los carga
---- cualquier menú): HttpGet + loadstring, con pcall y aviso en consola.
-function Tools.runExternal(name, url)
-	task.spawn(function()
-		print("[PolloV2] " .. name .. ": descargando…")
-		local ok, body = pcall(function()
-			return game:HttpGet(url)
-		end)
-		if not ok or type(body) ~= "string" or #body < 64 then
-			warn("[PolloV2] " .. name .. ": no se pudo descargar el script.")
-			return
+--- Dex Recontinued / Infinite Yield / Hydroxide cargan como snippets que
+--- se auto-descargan (como los pega cualquiera en su executor).
+Tools.EXTERNALS = {
+	dex = {
+		label = "Dex",
+		snippet = [[loadstring(game:HttpGet("https://github.com/Tesker-103/DexRecontinued/releases/latest/download/out.lua"))()]],
+		guiNames = {"dexnew", "dexstorage"},
+	},
+	yield = {
+		label = "Inf Yield",
+		snippet = [[loadstring(game:HttpGet('https://raw.githubusercontent.com/DarkNetworks/Infinite-Yield/main/latest.lua'))()]],
+		guiNames = {"iy" .. "_gui", "infiniteyield", "iy_gui"},
+	},
+	hydroxide = {
+		label = "Hydroxide",
+		snippet = [[local function w(p) return loadstring(game:HttpGet(("https://raw.githubusercontent.com/Upbolt/Hydroxide/revision/%s.lua"):format(p)), p .. ".lua")() end  w("init")  w("ui/main")]],
+		guiNames = {"hydroxide", "remote spy", "remotespy"},
+	},
+}
+
+Tools.launched = {} -- key -> {at = os.clock(), before = {topGuiName → true}}
+
+local function hui()
+	return (gethui and gethui()) or game:GetService("CoreGui")
+end
+
+local function topGuiSnapshot()
+	local out = {}
+	for _, ch in ipairs(hui():GetChildren()) do
+		if ch:IsA("GuiObject") or ch.ClassName == "ScreenGui" then
+			out[ch.Name] = true
 		end
-		local fn, cerr = loadstring(body, "@" .. name)
+	end
+	return out
+end
+
+--- Inyecta el script y deja constancia (para la ventana Active).
+function Tools.runExternal(key)
+	local ext = Tools.EXTERNALS[key]
+	assert(ext, "externo desconocido: " .. tostring(key))
+	task.spawn(function()
+		print("[PolloV2] " .. ext.label .. ": inyectando…")
+		Tools.launched[key] = {at = os.clock(), before = topGuiSnapshot()}
+		local fn, cerr = loadstring(ext.snippet, "@" .. key)
 		if not fn then
-			warn("[PolloV2] " .. name .. ": error compilando: " .. tostring(cerr))
+			Tools.launched[key] = nil
+			warn("[PolloV2] " .. ext.label .. ": error compilando: " .. tostring(cerr))
 			return
 		end
 		local okRun, rerr = pcall(fn)
 		if not okRun then
-			warn("[PolloV2] " .. name .. ": error al correr: " .. tostring(rerr))
+			Tools.launched[key] = nil
+			warn("[PolloV2] " .. ext.label .. ": error al correr: " .. tostring(rerr))
 		else
-			print("[PolloV2] " .. name .. " listo.")
+			print("[PolloV2] " .. ext.label .. " listo.")
 		end
 	end)
+end
+
+function Tools.isActive(key)
+	return Tools.launched[key] ~= nil
+end
+
+--- Desinyección BEST-EFFORT: un script ajeno no viene con botón de
+--- apagado; cerramos sus GUI top-level (los que aparecieron tras la
+--- inyección o casan por nombre, nunca el nuestro).
+function Tools.desinject(key)
+	local info = Tools.launched[key]
+	if not info then
+		return false
+	end
+	local root = hui()
+	local closed = 0
+	for _, ch in ipairs(root:GetChildren()) do
+		if ch.Name ~= "PolloV2" and (ch:IsA("ScreenGui") or ch:IsA("ScreenGui")) then
+			local n = ch.Name:lower()
+			local hit = info.before[ch.Name] ~= true
+			for _, marker in ipairs(Tools.EXTERNALS[key].guiNames) do
+				if n:find(marker, 1, true) then
+					hit = true
+					break
+				end
+			end
+			if hit then
+				pcall(function()
+					ch:Destroy()
+				end)
+				closed = closed + 1
+			end
+		end
+	end
+	Tools.launched[key] = nil
+	print("[PolloV2] " .. Tools.EXTERNALS[key].label .. ": GUI cerrada (" .. closed .. "). Aviso: hooks internos del script pueden seguir vivos — la desincarga total no existe para runtimes inyectados.")
+	return true
+end
+
+--- Ventana Active: qué hay inyectado + botón Desinyectar.
+function Tools.active(content)
+	local C = Theme.colors
+
+	local i = 0
+	for key, ext in pairs(Tools.EXTERNALS) do
+		i = i + 1
+		local path = "tools/active/" .. key
+		local row = Renderer.tag(mk("Frame", {
+			BackgroundColor3 = c3(C.raised),
+			BorderSizePixel = 0,
+			Size = UDim2.new(1, 0, 0, 36),
+			LayoutOrder = i,
+		}), path)
+		Renderer.corner(row, 6)
+
+		local dotC = Tools.isActive(key) and C.success or C.ash
+		local dot = Renderer.tag(mk("Frame", {
+			BackgroundColor3 = c3(dotC),
+			BorderSizePixel = 0,
+			Size = UDim2.fromOffset(8, 8),
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 10, 0.5, 0),
+		}), path .. "/estado")
+		Renderer.corner(dot, 4)
+		dot.Parent = row
+
+		local nameLbl = Renderer.label(row, path .. "/n", ext.label, {
+			font = Styles.text.fontBar,
+			size = 13,
+			size2d = UDim2.new(1, -(26 + 96), 1, -10),
+			pos = UDim2.new(0, 26, 0, 4),
+			truncate = true,
+		})
+		local stLbl = Renderer.label(row, path .. "/s", Tools.isActive(key) and "inyectado" or "sin inyectar", {
+			font = Styles.text.fontBar,
+			size = 10,
+			color = Tools.isActive(key) and C.success or C.ash,
+			size2d = UDim2.new(1, -(26 + 96), 0, 10),
+			pos = UDim2.new(0, 26, 1, -14),
+			truncate = true,
+		})
+
+		local btn = Renderer.tag(mk("TextButton", {
+			BackgroundColor3 = c3(Tools.isActive(key) and C.danger or C.line),
+			BorderSizePixel = 0,
+			Text = "",
+			Size = UDim2.new(0, 86, 0, 22),
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -8, 0.5, 0),
+			AutoButtonColor = false,
+		}), path .. "/btn")
+		Renderer.corner(btn, 6)
+		local btnLbl = Renderer.label(btn, path .. "/btn/t", Tools.isActive(key) and "Desinyectar" or "—", {
+			font = Styles.text.fontBar,
+			size = 11,
+			color = Tools.isActive(key) and C.raised or C.ash,
+			size2d = UDim2.new(1, 0, 1, 0),
+			align = Enum.TextXAlignment.Center,
+		})
+		btn.Parent = row
+
+		local K, E = key, ext
+		btn.Activated:Connect(function()
+			if not Tools.isActive(K) then
+				return
+			end
+			Tools.desinject(K)
+			dot.BackgroundColor3 = c3(C.ash)
+			nameLbl.TextColor3 = c3(C.bone)
+			stLbl.Text = "desinyectado"
+			stLbl.TextColor3 = c3(C.ash)
+			btn.BackgroundColor3 = c3(C.line)
+			btnLbl.Text = "—"
+			btnLbl.TextColor3 = c3(C.ash)
+		end)
+		row.Parent = content
+	end
+
+	local n = Renderer.note(content, "tools/active/nota", {
+		id = "nota",
+		kind = "note",
+		text = "Desinyectar cierra su GUI. Un script ajeno no trae botón de apagado: sus hooks pueden quedar vivos entre bambalinas.",
+	})
+	n.instance.LayoutOrder = 999
 end
 
 return Tools

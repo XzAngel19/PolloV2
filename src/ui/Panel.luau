@@ -88,11 +88,25 @@ function Panel.new(gui, host, widgets, opts)
 	}), "barra/linea")
 	under.Parent = bar
 
-	-- título: sans limpia + gradiente marfil→ámbar + hilo de brillo
+	-- pollito PNG + título: marca con alma
+	local titleX = 12
+	local chId = Icons.get("chicken")
+	if chId then
+		local ch = Renderer.tag(mk("ImageLabel", {
+			BackgroundTransparency = 1,
+			Image = chId,
+			Size = UDim2.fromOffset(16, 16),
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 10, 0.5, 0),
+			ScaleType = Enum.ScaleType.Fit,
+		}), "barra/pollo")
+		ch.Parent = bar
+		titleX = 30
+	end
 	local titulo = Renderer.label(bar, "barra/titulo", "PolloV2", {
 		font = Styles.text.fontBar,
 		size = 12,
-		pos = UDim2.new(0, 12, 0, 0),
+		pos = UDim2.new(0, titleX, 0, 0),
 		size2d = UDim2.new(0, 72, 1, 0),
 	})
 	Renderer.gradientText(titulo, C.bone, C.accent, 15)
@@ -154,7 +168,7 @@ function Panel.new(gui, host, widgets, opts)
 	Renderer.glow(clock, Renderer.NEON, 0.85)
 
 	-- items: categorías + Pegatinas + Buscar, con scroll horizontal
-	local itemsX = 88
+	local itemsX = 94
 	local items = Renderer.tag(mk("ScrollingFrame", {
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
@@ -211,11 +225,19 @@ function Panel.new(gui, host, widgets, opts)
 	end
 	order = order + 1
 	self:barItem("dex", "Dex", order, Icons.get("dex"), function()
-		Tools.runExternal("Dex", "https://github.com/Tesker-103/DexRecontinued/releases/latest/download/out.lua")
+		Tools.runExternal("dex")
 	end)
 	order = order + 1
 	self:barItem("yield", "Yield", order, Icons.get("cmd"), function()
-		Tools.runExternal("Inf Yield", "https://raw.githubusercontent.com/DarkNetworks/Infinite-Yield/main/latest.lua")
+		Tools.runExternal("yield")
+	end)
+	order = order + 1
+	self:barItem("hydroxide", "Hydroxide", order, Icons.get("spy"), function()
+		Tools.runExternal("hydroxide")
+	end)
+	order = order + 1
+	self:barItem("active", "Active", order, Icons.get("active"), function()
+		self:toggleToolWindow("active", "Active", Tools.active, 300)
 	end)
 	order = order + 1
 	self:barItem("temas", "Temas", order, Icons.get("temas"), function()
@@ -374,7 +396,7 @@ function Panel:barItem(id, label, order, iconId, onClick)
 		pos = UDim2.new(0, img and 16 or 0, 0, 0),
 	})
 	lbl.AutomaticSize = Enum.AutomaticSize.X
-	local baseGlow = Renderer.glow(lbl, Renderer.NEON, 0.88)
+	local baseGlow = Renderer.glow(lbl, Renderer.NEON, 0.8)
 
 	btn.MouseEnter:Connect(function()
 		if not self:isOpen(id) then
@@ -392,7 +414,7 @@ function Panel:barItem(id, label, order, iconId, onClick)
 				img.ImageColor3 = c3(C.ash)
 			end
 			if baseGlow then
-				baseGlow.Transparency = 0.88
+				baseGlow.Transparency = 0.8
 			end
 		end
 	end)
@@ -432,7 +454,7 @@ function Panel:refreshBarItems()
 			it.glow = nil
 		end
 		if it.baseGlow then
-			it.baseGlow.Transparency = open and 1 or 0.88
+			it.baseGlow.Transparency = open and 1 or 0.8
 		end
 	end
 end

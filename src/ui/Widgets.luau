@@ -16,6 +16,7 @@
 local Renderer = plv_import("src/ui/Renderer.luau")
 local Styles = plv_import("src/ui/Styles.luau")
 local Theme = plv_import("src/core/Theme.luau")
+local Icons = plv_import("src/ui/Icons.luau")
 
 local RunService = game:GetService("RunService")
 
@@ -167,6 +168,92 @@ local function sticker(gui, path, def)
 		destroy = function()
 			st.dead = true
 			stopLoop()
+			frame:Destroy()
+		end,
+	}
+	return api
+end
+
+------------------------------------------------ watermark PolloV2
+
+--- Idéntica cromada que las demás pegatinas (panel, redondez, keyline,
+--- barra ámbar, drag); en vez de valor textual lleva el pollito + nombre
+--- con brillo — el sello Watermark típicó de Vape.
+local function buildPollo(gui, path, def)
+	local C = Theme.colors
+
+	local frame = Renderer.tag(mk("Frame", {
+		Name = "Sticker_pollo",
+		BackgroundColor3 = c3(C.panel),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(def.width or 132, def.height or 46),
+		Position = UDim2.new(0, def.x or 70, 0, def.y or 16),
+		Visible = false,
+	}), path)
+	Renderer.corner(frame, 10)
+	Renderer.edge(frame)
+	frame.Parent = gui
+
+	local bar = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.accent),
+		BorderSizePixel = 0,
+		Size = UDim2.new(0, 3, 1, -16),
+		Position = UDim2.new(0, 0, 0, 8),
+	}), path .. "/barra")
+	Renderer.corner(bar, 2)
+	bar.Parent = frame
+
+	local iconId = Icons.get("chicken")
+	local textX = 12
+	if iconId then
+		local ch = Renderer.tag(mk("ImageLabel", {
+			BackgroundTransparency = 1,
+			Image = iconId,
+			Size = UDim2.fromOffset(22, 22),
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 11, 0.5, -6),
+			ScaleType = Enum.ScaleType.Fit,
+		}), path .. "/pollo")
+		ch.Parent = frame
+		textX = 38
+	end
+
+	Renderer.label(frame, path .. "/marca", "P O L L O V 2", {
+		font = Styles.text.fontBar,
+		size = 13,
+		bold = iconId == nil,
+		size2d = UDim2.new(1, -(textX + 8), 0, 18),
+		pos = UDim2.new(0, textX, 0, 11),
+		truncate = true,
+	})
+	local nombre = frame:FindFirstChildOfClass("TextLabel")
+	if nombre then
+		Renderer.glow(nombre, Renderer.NEON, 0.75)
+	end
+	Renderer.label(frame, path .. "/sub", "menu personal", {
+		font = Styles.text.fontBar,
+		size = 9,
+		color = C.ash,
+		size2d = UDim2.new(1, -(textX + 8), 0, 10),
+		pos = UDim2.new(0, textX, 1, -16),
+		truncate = true,
+	})
+
+	Renderer.draggable(frame, frame)
+
+	local api = {
+		instance = frame,
+		setVisible = function(v)
+			frame.Visible = v
+		end,
+		isVisible = function()
+			return frame.Visible
+		end,
+		toggle = function()
+			frame.Visible = not frame.Visible
+		end,
+		refresh = function() end, -- estático: nada que refrescar
+		destroy = function()
 			frame:Destroy()
 		end,
 	}
@@ -333,6 +420,15 @@ end
 --- read() devuelve el texto del valor. interval: segundos entre refrescos.
 --- mode "event": la refresca el exterior con api.refresh().
 local REGISTRY = {
+	{
+		id = "pollo",
+		title = "PolloV2",
+		description = "Marca de agua, con el pollito.",
+		width = 132,
+		height = 46,
+		x = 232, y = 16,
+		build = buildPollo,
+	},
 	{
 		id = "reloj",
 		title = "Reloj",

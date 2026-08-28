@@ -34,6 +34,9 @@ local MAP = {
 	cmd = "cmd.png",
 	temas = "palette.png",
 	clock = "clock.png",
+	chicken = "chicken.png",
+	spy = "spy.png",
+	active = "active.png",
 }
 
 Icons.ok = false

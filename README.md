@@ -26,8 +26,9 @@ Sin red, un solo archivo: pegar entero [`dist/bundle.lua`](dist/bundle.lua).
   dorada arriba — **tirá hacia abajo como cerrando una cortina** (o tap) y
   la barra cae; el logo flotante solo existe en táctil (en PC no flota nada)
 - **Barra superior**: rombo ámbar + título, **categorías en línea**
-  (fuente **Ubuntu**, **iconos pixel dibujados a mano** (`assets/`, propios),
-  el texto en reposo va con **halo neón blanco** y el abierto brilla
+  (fuente **Ubuntu**, **iconos pixel dibujados a mano** + el **pollito PNG
+  de la marca** (`assets/`, propios), el texto en reposo va con
+  **halo neón blanco** y el abierto brilla
   **ámbar neon**; todas las ventanas llevan **keyline ámbar** —
   outline serio estilo la referencia), y a la derecha el cambio de
   **tema** y el **reloj con fecha** en una línea
@@ -41,14 +42,17 @@ Sin red, un solo archivo: pegar entero [`dist/bundle.lua`](dist/bundle.lua).
   tab; el item/tab activo sirve de interruptor (sin ×)
 - Las ventanitas flotantes: **Pegatinas** y **Temas** (galería con
   muestra) caen bajo su item, arrastrables. **Dex** e **Yield** ejecutan
-  directo los scripts de siempre (Dex Recontinued / Infinite Yield vía
-  `loadstring(game:HttpGet(...))`, con pcall y aviso en consola)
+  directo los scripts de siempre (Dex Recontinued / Infinite Yield /
+  **Hydroxide** vía `loadstring`, con pcall y aviso en consola). La
+  ventana **Active** dice qué hay inyectado y permite **desinyectar**
+  (best-effort: cierra sus GUIs; los hooks internos pueden seguir vivos)
 - Fila de módulo: el recuadrito es la **letra del keybind** — **en blanco
   por defecto**: clickealo y pulsá una tecla para grabarlo de verdad (**Esc
   limpia**); las binds solo funcionan si las pusiste vos
 - **Pegatinas con ⋮**: el Reloj es **análogo, con círculo y manijas**
-  (segundero opcional desde ⋮) más la fecha chica abajo; FPS, posición,
-  ping, sesión y activos siguen en texto
+  (segundero opcional desde ⋮) más la fecha chica abajo; el **watermark
+  PolloV2** (pollito + nombre con brillo, cromado idéntico a las demás);
+  FPS, posición, ping, sesión y activos siguen en texto
 - **Pegatinas**: **reloj bonito** (hora y fecha en uno, estilo Vape), FPS,
   posición, ping, sesión y módulos activos — tarjetas arrastrables que
   viven fuera de la barra

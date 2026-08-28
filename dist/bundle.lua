@@ -2080,6 +2080,9 @@ local MAP = {
 	cmd = "cmd.png",
 	temas = "palette.png",
 	clock = "clock.png",
+	chicken = "chicken.png",
+	spy = "spy.png",
+	active = "active.png",
 }
 
 Icons.ok = false
@@ -2791,11 +2794,25 @@ function Panel.new(gui, host, widgets, opts)
 	}), "barra/linea")
 	under.Parent = bar
 
-	-- título: sans limpia + gradiente marfil→ámbar + hilo de brillo
+	-- pollito PNG + título: marca con alma
+	local titleX = 12
+	local chId = Icons.get("chicken")
+	if chId then
+		local ch = Renderer.tag(mk("ImageLabel", {
+			BackgroundTransparency = 1,
+			Image = chId,
+			Size = UDim2.fromOffset(16, 16),
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 10, 0.5, 0),
+			ScaleType = Enum.ScaleType.Fit,
+		}), "barra/pollo")
+		ch.Parent = bar
+		titleX = 30
+	end
 	local titulo = Renderer.label(bar, "barra/titulo", "PolloV2", {
 		font = Styles.text.fontBar,
 		size = 12,
-		pos = UDim2.new(0, 12, 0, 0),
+		pos = UDim2.new(0, titleX, 0, 0),
 		size2d = UDim2.new(0, 72, 1, 0),
 	})
 	Renderer.gradientText(titulo, C.bone, C.accent, 15)
@@ -2857,7 +2874,7 @@ function Panel.new(gui, host, widgets, opts)
 	Renderer.glow(clock, Renderer.NEON, 0.85)
 
 	-- items: categorías + Pegatinas + Buscar, con scroll horizontal
-	local itemsX = 88
+	local itemsX = 94
 	local items = Renderer.tag(mk("ScrollingFrame", {
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
@@ -2914,11 +2931,19 @@ function Panel.new(gui, host, widgets, opts)
 	end
 	order = order + 1
 	self:barItem("dex", "Dex", order, Icons.get("dex"), function()
-		Tools.runExternal("Dex", "https://github.com/Tesker-103/DexRecontinued/releases/latest/download/out.lua")
+		Tools.runExternal("dex")
 	end)
 	order = order + 1
 	self:barItem("yield", "Yield", order, Icons.get("cmd"), function()
-		Tools.runExternal("Inf Yield", "https://raw.githubusercontent.com/DarkNetworks/Infinite-Yield/main/latest.lua")
+		Tools.runExternal("yield")
+	end)
+	order = order + 1
+	self:barItem("hydroxide", "Hydroxide", order, Icons.get("spy"), function()
+		Tools.runExternal("hydroxide")
+	end)
+	order = order + 1
+	self:barItem("active", "Active", order, Icons.get("active"), function()
+		self:toggleToolWindow("active", "Active", Tools.active, 300)
 	end)
 	order = order + 1
 	self:barItem("temas", "Temas", order, Icons.get("temas"), function()
@@ -3077,7 +3102,7 @@ function Panel:barItem(id, label, order, iconId, onClick)
 		pos = UDim2.new(0, img and 16 or 0, 0, 0),
 	})
 	lbl.AutomaticSize = Enum.AutomaticSize.X
-	local baseGlow = Renderer.glow(lbl, Renderer.NEON, 0.88)
+	local baseGlow = Renderer.glow(lbl, Renderer.NEON, 0.8)
 
 	btn.MouseEnter:Connect(function()
 		if not self:isOpen(id) then
@@ -3095,7 +3120,7 @@ function Panel:barItem(id, label, order, iconId, onClick)
 				img.ImageColor3 = c3(C.ash)
 			end
 			if baseGlow then
-				baseGlow.Transparency = 0.88
+				baseGlow.Transparency = 0.8
 			end
 		end
 	end)
@@ -3135,7 +3160,7 @@ function Panel:refreshBarItems()
 			it.glow = nil
 		end
 		if it.baseGlow then
-			it.baseGlow.Transparency = open and 1 or 0.88
+			it.baseGlow.Transparency = open and 1 or 0.8
 		end
 	end
 end
@@ -4865,30 +4890,187 @@ end
 
 -- -- scripts externos ---------------------------------------------------
 
---- Dex Recontinued / Infinite Yield se ejecutan directo (como los carga
---- cualquier menú): HttpGet + loadstring, con pcall y aviso en consola.
-function Tools.runExternal(name, url)
-	task.spawn(function()
-		print("[PolloV2] " .. name .. ": descargando…")
-		local ok, body = pcall(function()
-			return game:HttpGet(url)
-		end)
-		if not ok or type(body) ~= "string" or #body < 64 then
-			warn("[PolloV2] " .. name .. ": no se pudo descargar el script.")
-			return
+--- Dex Recontinued / Infinite Yield / Hydroxide cargan como snippets que
+--- se auto-descargan (como los pega cualquiera en su executor).
+Tools.EXTERNALS = {
+	dex = {
+		label = "Dex",
+		snippet = [[loadstring(game:HttpGet("https://github.com/Tesker-103/DexRecontinued/releases/latest/download/out.lua"))()]],
+		guiNames = {"dexnew", "dexstorage"},
+	},
+	yield = {
+		label = "Inf Yield",
+		snippet = [[loadstring(game:HttpGet('https://raw.githubusercontent.com/DarkNetworks/Infinite-Yield/main/latest.lua'))()]],
+		guiNames = {"iy" .. "_gui", "infiniteyield", "iy_gui"},
+	},
+	hydroxide = {
+		label = "Hydroxide",
+		snippet = [[local function w(p) return loadstring(game:HttpGet(("https://raw.githubusercontent.com/Upbolt/Hydroxide/revision/%s.lua"):format(p)), p .. ".lua")() end  w("init")  w("ui/main")]],
+		guiNames = {"hydroxide", "remote spy", "remotespy"},
+	},
+}
+
+Tools.launched = {} -- key -> {at = os.clock(), before = {topGuiName → true}}
+
+local function hui()
+	return (gethui and gethui()) or game:GetService("CoreGui")
+end
+
+local function topGuiSnapshot()
+	local out = {}
+	for _, ch in ipairs(hui():GetChildren()) do
+		if ch:IsA("GuiObject") or ch.ClassName == "ScreenGui" then
+			out[ch.Name] = true
 		end
-		local fn, cerr = loadstring(body, "@" .. name)
+	end
+	return out
+end
+
+--- Inyecta el script y deja constancia (para la ventana Active).
+function Tools.runExternal(key)
+	local ext = Tools.EXTERNALS[key]
+	assert(ext, "externo desconocido: " .. tostring(key))
+	task.spawn(function()
+		print("[PolloV2] " .. ext.label .. ": inyectando…")
+		Tools.launched[key] = {at = os.clock(), before = topGuiSnapshot()}
+		local fn, cerr = loadstring(ext.snippet, "@" .. key)
 		if not fn then
-			warn("[PolloV2] " .. name .. ": error compilando: " .. tostring(cerr))
+			Tools.launched[key] = nil
+			warn("[PolloV2] " .. ext.label .. ": error compilando: " .. tostring(cerr))
 			return
 		end
 		local okRun, rerr = pcall(fn)
 		if not okRun then
-			warn("[PolloV2] " .. name .. ": error al correr: " .. tostring(rerr))
+			Tools.launched[key] = nil
+			warn("[PolloV2] " .. ext.label .. ": error al correr: " .. tostring(rerr))
 		else
-			print("[PolloV2] " .. name .. " listo.")
+			print("[PolloV2] " .. ext.label .. " listo.")
 		end
 	end)
+end
+
+function Tools.isActive(key)
+	return Tools.launched[key] ~= nil
+end
+
+--- Desinyección BEST-EFFORT: un script ajeno no viene con botón de
+--- apagado; cerramos sus GUI top-level (los que aparecieron tras la
+--- inyección o casan por nombre, nunca el nuestro).
+function Tools.desinject(key)
+	local info = Tools.launched[key]
+	if not info then
+		return false
+	end
+	local root = hui()
+	local closed = 0
+	for _, ch in ipairs(root:GetChildren()) do
+		if ch.Name ~= "PolloV2" and (ch:IsA("ScreenGui") or ch:IsA("ScreenGui")) then
+			local n = ch.Name:lower()
+			local hit = info.before[ch.Name] ~= true
+			for _, marker in ipairs(Tools.EXTERNALS[key].guiNames) do
+				if n:find(marker, 1, true) then
+					hit = true
+					break
+				end
+			end
+			if hit then
+				pcall(function()
+					ch:Destroy()
+				end)
+				closed = closed + 1
+			end
+		end
+	end
+	Tools.launched[key] = nil
+	print("[PolloV2] " .. Tools.EXTERNALS[key].label .. ": GUI cerrada (" .. closed .. "). Aviso: hooks internos del script pueden seguir vivos — la desincarga total no existe para runtimes inyectados.")
+	return true
+end
+
+--- Ventana Active: qué hay inyectado + botón Desinyectar.
+function Tools.active(content)
+	local C = Theme.colors
+
+	local i = 0
+	for key, ext in pairs(Tools.EXTERNALS) do
+		i = i + 1
+		local path = "tools/active/" .. key
+		local row = Renderer.tag(mk("Frame", {
+			BackgroundColor3 = c3(C.raised),
+			BorderSizePixel = 0,
+			Size = UDim2.new(1, 0, 0, 36),
+			LayoutOrder = i,
+		}), path)
+		Renderer.corner(row, 6)
+
+		local dotC = Tools.isActive(key) and C.success or C.ash
+		local dot = Renderer.tag(mk("Frame", {
+			BackgroundColor3 = c3(dotC),
+			BorderSizePixel = 0,
+			Size = UDim2.fromOffset(8, 8),
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 10, 0.5, 0),
+		}), path .. "/estado")
+		Renderer.corner(dot, 4)
+		dot.Parent = row
+
+		local nameLbl = Renderer.label(row, path .. "/n", ext.label, {
+			font = Styles.text.fontBar,
+			size = 13,
+			size2d = UDim2.new(1, -(26 + 96), 1, -10),
+			pos = UDim2.new(0, 26, 0, 4),
+			truncate = true,
+		})
+		local stLbl = Renderer.label(row, path .. "/s", Tools.isActive(key) and "inyectado" or "sin inyectar", {
+			font = Styles.text.fontBar,
+			size = 10,
+			color = Tools.isActive(key) and C.success or C.ash,
+			size2d = UDim2.new(1, -(26 + 96), 0, 10),
+			pos = UDim2.new(0, 26, 1, -14),
+			truncate = true,
+		})
+
+		local btn = Renderer.tag(mk("TextButton", {
+			BackgroundColor3 = c3(Tools.isActive(key) and C.danger or C.line),
+			BorderSizePixel = 0,
+			Text = "",
+			Size = UDim2.new(0, 86, 0, 22),
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -8, 0.5, 0),
+			AutoButtonColor = false,
+		}), path .. "/btn")
+		Renderer.corner(btn, 6)
+		local btnLbl = Renderer.label(btn, path .. "/btn/t", Tools.isActive(key) and "Desinyectar" or "—", {
+			font = Styles.text.fontBar,
+			size = 11,
+			color = Tools.isActive(key) and C.raised or C.ash,
+			size2d = UDim2.new(1, 0, 1, 0),
+			align = Enum.TextXAlignment.Center,
+		})
+		btn.Parent = row
+
+		local K, E = key, ext
+		btn.Activated:Connect(function()
+			if not Tools.isActive(K) then
+				return
+			end
+			Tools.desinject(K)
+			dot.BackgroundColor3 = c3(C.ash)
+			nameLbl.TextColor3 = c3(C.bone)
+			stLbl.Text = "desinyectado"
+			stLbl.TextColor3 = c3(C.ash)
+			btn.BackgroundColor3 = c3(C.line)
+			btnLbl.Text = "—"
+			btnLbl.TextColor3 = c3(C.ash)
+		end)
+		row.Parent = content
+	end
+
+	local n = Renderer.note(content, "tools/active/nota", {
+		id = "nota",
+		kind = "note",
+		text = "Desinyectar cierra su GUI. Un script ajeno no trae botón de apagado: sus hooks pueden quedar vivos entre bambalinas.",
+	})
+	n.instance.LayoutOrder = 999
 end
 
 return Tools
@@ -4913,6 +5095,7 @@ __src["src/ui/Widgets.luau"] = [=[
 local Renderer = plv_import("src/ui/Renderer.luau")
 local Styles = plv_import("src/ui/Styles.luau")
 local Theme = plv_import("src/core/Theme.luau")
+local Icons = plv_import("src/ui/Icons.luau")
 
 local RunService = game:GetService("RunService")
 
@@ -5064,6 +5247,92 @@ local function sticker(gui, path, def)
 		destroy = function()
 			st.dead = true
 			stopLoop()
+			frame:Destroy()
+		end,
+	}
+	return api
+end
+
+------------------------------------------------ watermark PolloV2
+
+--- Idéntica cromada que las demás pegatinas (panel, redondez, keyline,
+--- barra ámbar, drag); en vez de valor textual lleva el pollito + nombre
+--- con brillo — el sello Watermark típicó de Vape.
+local function buildPollo(gui, path, def)
+	local C = Theme.colors
+
+	local frame = Renderer.tag(mk("Frame", {
+		Name = "Sticker_pollo",
+		BackgroundColor3 = c3(C.panel),
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(def.width or 132, def.height or 46),
+		Position = UDim2.new(0, def.x or 70, 0, def.y or 16),
+		Visible = false,
+	}), path)
+	Renderer.corner(frame, 10)
+	Renderer.edge(frame)
+	frame.Parent = gui
+
+	local bar = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.accent),
+		BorderSizePixel = 0,
+		Size = UDim2.new(0, 3, 1, -16),
+		Position = UDim2.new(0, 0, 0, 8),
+	}), path .. "/barra")
+	Renderer.corner(bar, 2)
+	bar.Parent = frame
+
+	local iconId = Icons.get("chicken")
+	local textX = 12
+	if iconId then
+		local ch = Renderer.tag(mk("ImageLabel", {
+			BackgroundTransparency = 1,
+			Image = iconId,
+			Size = UDim2.fromOffset(22, 22),
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 11, 0.5, -6),
+			ScaleType = Enum.ScaleType.Fit,
+		}), path .. "/pollo")
+		ch.Parent = frame
+		textX = 38
+	end
+
+	Renderer.label(frame, path .. "/marca", "P O L L O V 2", {
+		font = Styles.text.fontBar,
+		size = 13,
+		bold = iconId == nil,
+		size2d = UDim2.new(1, -(textX + 8), 0, 18),
+		pos = UDim2.new(0, textX, 0, 11),
+		truncate = true,
+	})
+	local nombre = frame:FindFirstChildOfClass("TextLabel")
+	if nombre then
+		Renderer.glow(nombre, Renderer.NEON, 0.75)
+	end
+	Renderer.label(frame, path .. "/sub", "menu personal", {
+		font = Styles.text.fontBar,
+		size = 9,
+		color = C.ash,
+		size2d = UDim2.new(1, -(textX + 8), 0, 10),
+		pos = UDim2.new(0, textX, 1, -16),
+		truncate = true,
+	})
+
+	Renderer.draggable(frame, frame)
+
+	local api = {
+		instance = frame,
+		setVisible = function(v)
+			frame.Visible = v
+		end,
+		isVisible = function()
+			return frame.Visible
+		end,
+		toggle = function()
+			frame.Visible = not frame.Visible
+		end,
+		refresh = function() end, -- estático: nada que refrescar
+		destroy = function()
 			frame:Destroy()
 		end,
 	}
@@ -5230,6 +5499,15 @@ end
 --- read() devuelve el texto del valor. interval: segundos entre refrescos.
 --- mode "event": la refresca el exterior con api.refresh().
 local REGISTRY = {
+	{
+		id = "pollo",
+		title = "PolloV2",
+		description = "Marca de agua, con el pollito.",
+		width = 132,
+		height = 46,
+		x = 232, y = 16,
+		build = buildPollo,
+	},
 	{
 		id = "reloj",
 		title = "Reloj",
