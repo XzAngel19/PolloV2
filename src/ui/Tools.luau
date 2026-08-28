@@ -123,6 +123,10 @@ end
 function Tools.runExternal(key)
 	local ext = Tools.EXTERNALS[key]
 	assert(ext, "externo desconocido: " .. tostring(key))
+	if Tools.launched[key] then
+		print("[PolloV2] " .. ext.label .. " ya está inyectado (la ventana Active lo cierra).")
+		return
+	end
 	task.spawn(function()
 		print("[PolloV2] " .. ext.label .. ": inyectando…")
 		Tools.launched[key] = {at = os.clock(), before = topGuiSnapshot()}
@@ -155,24 +159,26 @@ function Tools.desinject(key)
 		return false
 	end
 	local closed = 0
-	-- barrido PROFUNDO: Dex a veces deja sus GUI anidadas/raros; tocamos
-	-- con la podadora todo top-level sospechoso que no sea nuestro
-	local roots = {hui()}
+	-- SEGURO: SOLO top-level cuyo nombre CASE con las marcas reales de ese
+	-- script (dex*/iy*/hydro*). NADA de cosas "nuevas desde la inyección":
+	-- eso nos cepillaba las GUIs del juego. Nunca tocamos PlayerGui salvo
+	-- que el nombre sea marca exacta del intruso.
+	local roots = {}
+	pcall(function() table.insert(roots, hui()) end)
+	pcall(function() table.insert(roots, game:GetService("CoreGui")) end)
 	pcall(function()
-		table.insert(roots, game:GetService("CoreGui"))
+		local lp = game:GetService("Players").LocalPlayer
+		if lp and lp:FindFirstChild("PlayerGui") then
+			table.insert(roots, lp.PlayerGui)
+		end
 	end)
-	pcall(function()
-		table.insert(roots, game:GetService("Players").LocalPlayer:FindFirstChild("PlayerGui"))
-	end)
-	local seenKill = {}
+	local markers = Tools.EXTERNALS[key].guiNames
 	for _, root in ipairs(roots) do
 		if root then
 			for _, ch in ipairs(root:GetChildren()) do
-				if ch.Name ~= "PolloV2" and (ch:IsA("ScreenGui") or ch:IsA("Folder") or ch:IsA("Model")) and not seenKill[ch] then
+				if ch.Name ~= "PolloV2" then
 					local n = ch.Name:lower()
-					local hit = info.before[ch.Name] ~= true
-					-- Dex: dexnew, dexnewstorage, dexinput…; habitual match por substring
-					local markers = Tools.EXTERNALS[key].guiNames
+					local hit = false
 					for _, marker in ipairs(markers) do
 						if n:find(marker, 1, true) then
 							hit = true
@@ -180,9 +186,13 @@ function Tools.desinject(key)
 						end
 					end
 					if hit then
-						seenKill[ch] = true
 						pcall(function()
-							ch.Enabled = false
+							if ch:IsA("GuiObject") then
+								ch.Visible = false
+							end
+							pcall(function()
+								ch.Enabled = false
+							end)
 							ch:Destroy()
 						end)
 						closed = closed + 1
@@ -192,7 +202,7 @@ function Tools.desinject(key)
 		end
 	end
 	Tools.launched[key] = nil
-	print("[PolloV2] " .. Tools.EXTERNALS[key].label .. ": GUI cerrada (" .. closed .. " objetos). Aviso: los hooks internos pueden quedar vivos — desincarga total = reiniciar el juego.")
+	print("[PolloV2] " .. Tools.EXTERNALS[key].label .. ": " .. closed .. " GUI(s) cerrada(s). Los hooks internos del script pueden quedar vivos — eso vive en el ejecutor, no en la GUI.")
 	return true
 end
 

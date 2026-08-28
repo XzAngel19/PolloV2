@@ -237,7 +237,7 @@ end
 --- Aura radiante detrás de una ventana: SPRITE HERMANO (el contenido de
 --- un hermano nunca pasa por debajo del fondo del otro con Sibling, así
 --- que la crea el caller como hijo del GUI y la mantiene en posición).
-function Renderer.aura(gui, path, color)
+function Renderer.aura(gui, path, color, spread)
 	local Icons = plv_import("src/ui/Icons.luau")
 	local id = Icons.get("glow")
 	if not id then
@@ -247,8 +247,8 @@ function Renderer.aura(gui, path, color)
 		BackgroundTransparency = 1,
 		Image = id,
 		ImageColor3 = c3(color),
-		ImageTransparency = 0.55,
-		Size = UDim2.new(1, 120, 1, 120),
+		ImageTransparency = 0.42,
+		Size = UDim2.new(1, spread or 120, 1, spread or 120),
 		Position = UDim2.fromScale(0.5, 0.5),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		ZIndex = 1,

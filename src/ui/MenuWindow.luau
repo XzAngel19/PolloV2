@@ -30,10 +30,10 @@ local mk = function(class, props)
 	return inst
 end
 
-local W, H = 560, 436
-local TABS_H, TABS_GAP = 28, 6
-local HEAD_H = 30
-local BODY_Y = TABS_H + TABS_GAP + HEAD_H
+local W, H = 560, 448
+local TOP_H = 34 -- tira del pollito centrado
+local TABS_H = 28
+local BODY_Y = TOP_H + TABS_H + 6 -- pelo de línea + margen
 local BODY_H = H - BODY_Y
 local LEFT_W = 214
 
@@ -55,7 +55,7 @@ function MenuWindow.new(gui, host, opts)
 	local M = Styles.metrics
 
 	-- aura radiante (hermana, debajo del panel) ------------------------------
-	local aura = Renderer.aura(gui, "menu", C.accent)
+	local aura = Renderer.aura(gui, "menu", C.accent, 170)
 	self.aura = aura
 
 	local win = Renderer.tag(mk("Frame", {
@@ -88,98 +88,73 @@ function MenuWindow.new(gui, host, opts)
 		sync()
 	end
 
-	-- tabs: CAJAS separadas arriba de todo ------------------------------------
-	local tabsRow = Renderer.tag(mk("Frame", {
+	-- tira superior: pollito centrado (tintado al acento = oro al estilo del mock)
+	local topStrip = Renderer.tag(mk("Frame", {
 		BackgroundTransparency = 1,
-		Size = UDim2.new(1, -16, 0, TABS_H),
-		Position = UDim2.new(0, 8, 0, 0),
-	}), "menu/tabs")
-	local tl = Instance.new("UIListLayout")
-	tl.FillDirection = Enum.FillDirection.Horizontal
-	tl.SortOrder = Enum.SortOrder.LayoutOrder
-	tl.Padding = UDim.new(0, 6)
-	tl.Parent = tabsRow
-	tabsRow.Parent = win
-
-	-- cabecera: tres compartimentos con divisores verticales finos
-	local header = Renderer.tag(mk("Frame", {
-		BackgroundColor3 = c3(C.raised),
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, -16, 0, HEAD_H),
-		Position = UDim2.new(0, 8, 0, TABS_H + TABS_GAP),
-	}), "menu/header")
-	header.Parent = win
-	Renderer.corner(header, 6)
-	Renderer.edge(header, C.accentDim, 0.35)
-	-- pelo ámbar bajo la cabecera
-	local headHair = Renderer.tag(mk("Frame", {
-		BackgroundColor3 = c3(C.accent),
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, 1),
-		Position = UDim2.new(0, 0, 1, -0),
-	}), "menu/header/linea")
-	headHair.Parent = header
+		Size = UDim2.new(1, 0, 0, TOP_H),
+		Position = UDim2.new(0, 0, 0, 0),
+	}), "menu/tira")
+	topStrip.Parent = win
 
 	local Icons = plv_import("src/ui/Icons.luau")
-
-	-- compartimento izquierdo: pollito + PolloV2
-	local headTitleX = 10
 	local chId = Icons.get("chicken")
 	if chId then
 		local ch = Renderer.tag(mk("ImageLabel", {
 			BackgroundTransparency = 1,
 			Image = chId,
-			Size = UDim2.fromOffset(15, 15),
-			AnchorPoint = Vector2.new(0, 0.5),
-			Position = UDim2.new(0, 8, 0.5, 0),
+			ImageColor3 = c3(C.accent), -- dorado, una sola tinta (como el mock)
+			Size = UDim2.fromOffset(22, 22),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
 			ScaleType = Enum.ScaleType.Fit,
-		}), "menu/header/pollo")
-		ch.Parent = header
-		headTitleX = 28
+		}), "menu/tira/pollo")
+		ch.Parent = topStrip
+		Renderer.dotHalo(ch, "menu/tira/pollo", C.accent, 44)
+	else
+		local t = Renderer.label(topStrip, "menu/tira/titulo", "PolloV2", {
+			font = Styles.text.fontBar, size = 13,
+			size2d = UDim2.new(1, 0, 1, 0),
+			align = Enum.TextXAlignment.Center,
+		})
+		Renderer.glow(t, C.accent, 0.7)
 	end
-	local titulo = Renderer.label(header, "menu/header/titulo", "PolloV2", {
-		font = Styles.text.fontBar,
-		size = 13,
-		size2d = UDim2.new(0, 130 - headTitleX, 1, 0),
-		pos = UDim2.new(0, headTitleX, 0, 0),
-	})
-	Renderer.gradientText(titulo, C.bone, C.cta, 15)
-	Renderer.glow(titulo, C.cta, 0.7)
 
-	local function divider(name, x)
-		local dv = Renderer.tag(mk("Frame", {
-			BackgroundColor3 = c3(C.line),
-			BorderSizePixel = 0,
-			Size = UDim2.new(0, 1, 1, -10),
-			Position = UDim2.new(0, x, 0, 5),
-		}), "menu/header/div/" .. name)
-		dv.Parent = header
-	end
-	divider("a", 134)
-	divider("b", W - 16 - 138)
+	-- área de arrastre: la tira entera es el mango
+	local dragArea = Renderer.tag(mk("TextButton", {
+		BackgroundTransparency = 1,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, TOP_H),
+		Position = UDim2.new(0, 0, 0, 0),
+		AutoButtonColor = false,
+		ZIndex = 4,
+	}), "menu/tira/drag")
+	dragArea.Parent = topStrip
 
-	-- compartimento central: fecha
-	Renderer.label(header, "menu/header/fecha", ("build — %02d/%02d/%d"):format(
-		tonumber(os.date("%d")), tonumber(os.date("%m")), tonumber(os.date("%Y"))
-	), {
-		font = Styles.text.fontBar,
-		size = 11,
-		color = C.silver,
-		size2d = UDim2.new(0, 180, 1, 0),
-		pos = UDim2.new(0, 144, 0, 0),
-	})
+	-- tabs: CAJAS separadas, centradas bajo el pollito
+	local tabsWrap = Renderer.tag(mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, TABS_H),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, TOP_H),
+	}), "menu/tabs")
+	local tl = Instance.new("UIListLayout")
+	tl.FillDirection = Enum.FillDirection.Horizontal
+	tl.SortOrder = Enum.SortOrder.LayoutOrder
+	tl.Padding = UDim.new(0, 6)
+	tl.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	tl.Parent = tabsWrap
+	tabsWrap.Parent = win
 
-	-- compartimento derecho: build + tema (segundo divisor a su izquierda)
-	local rightLbl = Renderer.label(header, "menu/header/build", "build · " .. Theme.label(Theme.current()):lower(), {
-		font = Styles.text.fontBar,
-		size = 11,
-		color = C.silver,
-		size2d = UDim2.new(0, 120, 1, 0),
-		pos = UDim2.new(1, -130, 0, 0),
-		align = Enum.TextXAlignment.Right,
-	})
+	-- pelo de línea bajo los tabs
+	local hairT = Renderer.tag(mk("Frame", {
+		BackgroundColor3 = c3(C.line),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, -16, 0, 1),
+		Position = UDim2.new(0, 8, 0, TOP_H + TABS_H + 2),
+	}), "menu/pelo")
+	hairT.Parent = win
 
-	Renderer.draggable(header, win)
+	Renderer.draggable(dragArea, win)
 
 	-- cuerpo -----------------------------------------------------------------
 	local capL = Renderer.label(win, "menu/lista/caption", "M Ó D U L O S", {
@@ -253,9 +228,7 @@ function MenuWindow.new(gui, host, opts)
 
 	self.left = left
 	self.right = right
-	self.tabsRow = tabsRow
-	self.header = header
-	self.headRight = rightLbl
+	self.tabsRow = tabsWrap
 
 	self.detachEnabled = host.onEnabledChange(function(mod)
 		self:refreshRow(mod)
@@ -285,12 +258,13 @@ function MenuWindow:buildTabs(categories)
 			Size = UDim2.new(0, 0, 1, 0),
 			LayoutOrder = i,
 			AutoButtonColor = false,
+			BackgroundTransparency = 0.15,
 		}), path)
-		Renderer.corner(box, 6)
-		local boxEdge = Renderer.edge(box, C.line, 0.2)
+		Renderer.corner(box, 7)
+		local boxEdge = Renderer.edge(box, C.silver, 0.1)
 		local pad = Instance.new("UIPadding")
-		pad.PaddingLeft = UDim.new(0, 11)
-		pad.PaddingRight = UDim.new(0, 11)
+		pad.PaddingLeft = UDim.new(0, 12)
+		pad.PaddingRight = UDim.new(0, 12)
 		pad.Parent = box
 
 		local lbl = Renderer.label(box, path .. "/t", cat.label, {
@@ -334,8 +308,9 @@ function MenuWindow:setTab(cat)
 	for id, t in pairs(self.tabBtns) do
 		local active = (id == cat)
 		t.label.TextColor3 = c3(active and C.accent or C.silver)
-		t.edge.Color = c3(active and C.accent or C.line)
-		t.edge.Transparency = active and 0 or 0.2
+		t.edge.Color = c3(active and C.accent or C.silver)
+		t.edge.Transparency = active and 0 or 0.1
+		t.btn.BackgroundTransparency = active and 0 or 0.15
 		t.haloWrap.Visible = active
 		if active and not t.glow then
 			t.glow = Renderer.glow(t.label, C.accent, 0.5)
